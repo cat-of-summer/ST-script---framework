@@ -2,6 +2,8 @@ import { elements, find, own, disown } from '../_traits/hasInstanceSymbol.js';
 import { parse, build, pick } from './_engine.js';
 
 const NS = 'http://www.w3.org/2000/svg';
+// Метка «форма посчитана и применена»: CSS прячет рамку до неё или держит запасной вид, пока её нет.
+const READY = 'data-shape-ready';
 const CALLBACKS = ['before_init', 'on_init', 'on_draw'];
 
 // Фигуры по путям из Figma: углы сохраняют размер, прямые тянутся. Внутрь элемента первым ребёнком кладётся
@@ -43,6 +45,8 @@ export default class Shape {
             // px макета в 1rem: координаты переводятся в rem и масштабируются вместе с вёрсткой.
             // 0 — без масштаба, 1px макета = 1px экрана.
             scale: 10,
+            // true — сохранять кривые C и Q пути (арки, «лапки»); false — заменять их отрезком.
+            curves: false,
             ...Object.fromEntries(CALLBACKS.map(k => [k, () => {}])),
             ...params
         };
@@ -97,9 +101,10 @@ export default class Shape {
         let data = this.#shapes.get(el);
         if (!data) return;
         let a = this.#params.attribute;
-        data.variants = { base: parse(el.getAttribute(a)) };
+        let curves = this.#params.curves;
+        data.variants = { base: parse(el.getAttribute(a), curves) };
         for (let bp of Object.keys(this.#params.breakpoints))
-            if (el.hasAttribute(`${a}-${bp}`)) data.variants[bp] = parse(el.getAttribute(`${a}-${bp}`));
+            if (el.hasAttribute(`${a}-${bp}`)) data.variants[bp] = parse(el.getAttribute(`${a}-${bp}`), curves);
     }
 
     // Пересчёт пачкой в кадре: ResizeObserver и смена брейкпоинта приходят на много элементов сразу.
@@ -122,16 +127,20 @@ export default class Shape {
         if (!shape || !width || !height) {
             data.path.removeAttribute('d');
             el.style.clipPath = data.clip;
+            // Нулевой размер (скрытый элемент) — не готов: форма появится по ResizeObserver.
+            // Нет фигуры для этой ширины — готов: ждать больше нечего.
+            if (shape) el.removeAttribute(READY); else el.setAttribute(READY, '');
             return;
         }
 
         let scale = this.#params.scale;
         let k = scale ? parseFloat(getComputedStyle(document.documentElement).fontSize) / scale : 1;
-        let d = build(shape, width, height, k);
+        let d = build(shape, width, height, k, this.#params.curves);
 
         data.path.setAttribute('d', d);
         data.svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
         el.style.clipPath = `path("${d}")`;
+        el.setAttribute(READY, '');
 
         this.on_draw(el, d);
     }
@@ -143,6 +152,7 @@ export default class Shape {
             this.#ro.unobserve(el);
             this.#pending.delete(el);
             this.#shapes.delete(el);
+            el.removeAttribute(READY);
             disown(el, this);
         }
 
@@ -166,6 +176,7 @@ export default class Shape {
 
         for (let [el, { svg, clip }] of this.#shapes) {
             svg.remove();
+            el.removeAttribute(READY);
             el.style.clipPath = clip;
             if (!el.getAttribute('style')) el.removeAttribute('style');
             disown(el, this);

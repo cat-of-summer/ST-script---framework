@@ -89,6 +89,7 @@ Core.download(JSON.stringify(data), 'export.json', 'application/json');
 | `response_type` | `''` | `responseType` для XHR (`'json'`, `'blob'` и т.п.) |
 | `encode` | `''` | `'form'` - объект в `data` отправляется формой с PHP-нотацией вложенности, см. ниже |
 | `form_bool` | `['1', '0']` | Как кодировать `true` и `false` при `encode: 'form'`; для Bitrix - `['Y', 'N']` |
+| `xhr` | `Core.xhr` | Фабрика `XMLHttpRequest` для этого запроса, см. "Подмена транспорта" |
 
 **Обработка тела (`data`):**
 
@@ -140,6 +141,8 @@ api({ url: 'rules.save', data: { RULES: rows } }).then(({ data }) => …);
 - Остальные параметры вызова перекрывают параметры по умолчанию.
 
 Настройки действуют только на вызовы через `api`. Глобального состояния нет: модули, которые сами вызывают `Core.fetch` (Loader, app/form), их не получают.
+
+**Подмена транспорта.** Все запросы идут через `Core.xhr()`: по умолчанию это `new XMLHttpRequest()`. Присвойте `Core.xhr = () => new MockXHR()`, и мок получит запросы `Core.fetch`, `Loader` и `app/form`: один хук вместо перехвата каналов по отдельности. Для одного вызова подойдёт параметр `xhr`. Объект должен вести себя как `XMLHttpRequest`: `open`, `setRequestHeader`, `send`, `abort`, `getResponseHeader`, `status`, `responseText`/`response`, `onreadystatechange`, `onerror`, `ontimeout`.
 
 **Разбор ответа** — одинаковый для успеха и ошибки: `data` в `on_success`/`on_complete` и `response` в `on_failed` получаются одним и тем же способом.
 

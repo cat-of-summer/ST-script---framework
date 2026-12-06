@@ -187,6 +187,29 @@ await Core.fetch({ url: '/plain' });
 eq(sent.url, '/plain', 'обычный Core.fetch настройки with не получает');
 
 // ---------------------------------------------------------------------------
+// Транспорт: Core.xhr и параметр xhr
+// ---------------------------------------------------------------------------
+
+{
+    let made = [];
+    class MockXHR extends FakeXHR { constructor() { super(); made.push(this); } }
+    let original = Core.xhr;
+    Core.xhr = () => new MockXHR();
+    r = await run({ status: 200, type: 'text/plain', body: 'via hook' });
+    eq([r.success, made.length], ['via hook', 1], 'Core.xhr: запрос идёт через подменённую фабрику');
+    r = await run({ status: 500, type: 'text/plain', body: 'bad' });
+    eq(r.failed, { status: 500, response: 'bad' }, 'Core.xhr: ошибка разбирается так же');
+    Core.xhr = original;
+
+    made = [];
+    r = await run({ status: 200, type: 'text/plain', body: 'once' }, { xhr: () => new MockXHR() });
+    eq([r.success, made.length], ['once', 1], 'параметр xhr подменяет транспорт одного запроса');
+    made = [];
+    await run({ status: 200, type: 'text/plain', body: 'x' });
+    eq(made.length, 0, 'после подмены глобальная фабрика не затронута');
+}
+
+// ---------------------------------------------------------------------------
 // plural, escape
 // ---------------------------------------------------------------------------
 

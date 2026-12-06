@@ -167,6 +167,11 @@ export default class Core {
         };
     }
 
+    // Фабрика транспорта: все запросы Core.fetch (и Loader, app/form поверх него) идут через
+    // XMLHttpRequest, созданный здесь. Подмена — один хук для моков и тестов:
+    // Core.xhr = () => new FakeXHR(). Для одного запроса — параметр xhr.
+    static xhr = () => new XMLHttpRequest();
+
     static fetch(params) {
         if (params instanceof HTMLFormElement)
             params = Core.#form(params);
@@ -215,7 +220,7 @@ export default class Core {
         const handle_error = (err, response) => {
             if (done) return;
             done = true;
-            const payload = err instanceof XMLHttpRequest
+            const payload = err === request
                 ? { status: err.status, status_text: err.statusText, response: response === undefined ? parse(err) : response, request: err }
                 : { status: undefined, status_text: '', response: err };
             fire('onFailed', payload);
@@ -261,7 +266,7 @@ export default class Core {
                     }
                 }
 
-                request = new XMLHttpRequest();
+                request = (params.xhr ?? Core.xhr)();
                 if (params.response_type) try { request.responseType = params.response_type } catch (e) {}
                 if (params.timeout > 0 && Number.isFinite(params.timeout)) request.timeout = params.timeout;
 

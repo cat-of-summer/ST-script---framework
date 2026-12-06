@@ -12,6 +12,11 @@ export default class App extends HTMLElement {
     // Помощники шаблонов на все приложения: App.helpers({ … }).
     static #globalHelpers = {};
 
+    // Режим подсказок: выражения шаблона, давшие undefined (опечатка в имени поля), и #for по
+    // не-коллекции пишут предупреждение в консоль. Включается и на одном приложении —
+    // атрибутом <st-app debug>.
+    static debug = false;
+
     // Значения, которые видны в шаблонах всех приложений, но не реактивны: форматтеры,
     // фасады модулей. Методы не оборачиваются, их вызов ничего не перерисовывает.
     static helpers(helpers = {}) {
@@ -218,6 +223,7 @@ export default class App extends HTMLElement {
         this.#appliedTemplate = tplContent;
         this.#cleanupBindings(this.#bindings);
         this.#bindings = [];
+        this.removeAttribute('ready');
         this.innerHTML = '';
         if (tplContent) {
             let tpl = document.createElement('template');
@@ -246,6 +252,7 @@ export default class App extends HTMLElement {
         }).then(() => {
             if (token !== this.#renderToken) return;
             this.#rendered = true;
+            this.setAttribute('ready', '');
             this.dispatchEvent('rendered');
         });
     }
@@ -626,13 +633,32 @@ export default class App extends HTMLElement {
         console.warn(`<st-app app="${this.getAttribute('app') ?? ''}">: свойство "${key}" ${reason} и не реактивно`);
     }
 
-    #evalExpression(expr) {
+    #evalExpression(expr, kind = null) {
+        let value;
         try {
-            return App.#compile(`return (${expr});`).call(this, this.#scope);
+            value = App.#compile(`return (${expr});`).call(this, this.#scope);
         } catch (e) {
             console.warn('Expression evaluation error:', expr, e);
             return undefined;
         }
+        if (kind) this.#hint(kind, expr, value);
+        return value;
+    }
+
+    #hinted = new Set();
+
+    // Подсказка режима debug: молчаливый пустой результат директивы — почти всегда опечатка.
+    // Каждое выражение выдаётся один раз на приложение.
+    #hint(kind, expr, value) {
+        if (!App.debug && !this.hasAttribute('debug')) return;
+        let problem = value === undefined ? 'вернуло undefined (опечатка в имени или поле ещё не загружено)'
+            : kind === '#for' && value !== null && typeof value !== 'object'
+                ? `вернуло ${typeof value}, а не массив или объект`
+                : null;
+        let key = kind + ' ' + expr;
+        if (!problem || this.#hinted.has(key)) return;
+        this.#hinted.add(key);
+        console.warn(`<st-app app="${this.getAttribute('app') ?? ''}">: ${kind}="${expr}" ${problem}`);
     }
 
     #execStatement(statement, event = null) {
@@ -670,7 +696,7 @@ export default class App extends HTMLElement {
             parts.push(originalText.substring(lastIndex));
         let effect = this.#effect(() => {
             expressions.forEach(({ index, expr }) => {
-                let value = this.#evalExpression(expr);
+                let value = this.#evalExpression(expr, '{{ }}');
                 parts[index] = value == null ? '' : String(value);
             });
             textNode.nodeValue = parts.join('');
@@ -709,7 +735,7 @@ export default class App extends HTMLElement {
     #bindShow(element, attr) {
         let expr = attr.value;
         let effect = this.#effect(() => {
-            let visible = this.#evalExpression(expr);
+            let visible = this.#evalExpression(expr, '#show');
             if (visible)
                 element.style.display = '';
             else
@@ -725,7 +751,7 @@ export default class App extends HTMLElement {
         let active = new Set();
         App.#classSets.set(element, active);
         let effect = this.#effect(() => {
-            let value = this.#evalExpression(expr);
+            let value = this.#evalExpression(expr, '#class');
             let next = new Set();
             let add = names => String(names).split(/\s+/).filter(Boolean).forEach(name => next.add(name));
             if (Array.isArray(value))
@@ -855,7 +881,7 @@ export default class App extends HTMLElement {
             current.bindings = [];
         };
         let effect = this.#effect(() => {
-            let matchedBranch = chain.find(branch => this.#evalExpression(branch.expr)) ?? null;
+            let matchedBranch = chain.find(branch => this.#evalExpression(branch.expr, '#if')) ?? null;
             if (current.branch === matchedBranch) return;
             hide();
             current.branch = matchedBranch;
@@ -942,7 +968,7 @@ export default class App extends HTMLElement {
             this.#cleanupBindings(entry.bindings);
         };
         let effect = this.#effect(() => {
-            let collection = this.#evalExpression(collectionExpr);
+            let collection = this.#evalExpression(collectionExpr, '#for');
             let entries = [];
             if (Array.isArray(collection))
                 entries = collection.map((value, index) => ({ value, key: undefined, index }));
@@ -1448,5 +1474,18 @@ export default class App extends HTMLElement {
         ](name, value != value_1 ? value_1 : value_2);
     }
 
-    static { customElements.define('st-app', this); }
+    // Готовые стили состояний: cloak скрывает <st-app> до ready, busy блокирует занятое приложение.
+    // Вставляются один раз при загрузке модуля первым элементом <head>, поэтому правила проекта
+    // перекрывают их по порядку. Отключение - <meta name="st-app-styles" content="off"> до скрипта.
+    static #styles() {
+        if (typeof document === 'undefined' || document.querySelector('style[data-st-app]')
+            || document.querySelector('meta[name="st-app-styles"][content="off"]')) return;
+        let style = document.createElement('style');
+        style.setAttribute('data-st-app', '');
+        style.textContent = 'st-app[cloak]:not([ready]) * { visibility: hidden !important; }'
+            + 'st-app[busy] { pointer-events: none; cursor: progress; }';
+        (document.head ?? document.documentElement).prepend(style);
+    }
+
+    static { App.#styles(); customElements.define('st-app', this); }
 }

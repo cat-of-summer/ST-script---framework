@@ -95,6 +95,41 @@ Lifecycle-хуки `before_init` / `on_init` / `before_load` / `on_failed` / `on
 
 ## Примеры
 
+Список с догрузкой (`Показать ещё`): список ведёт Loader, а кнопка и состояние живут в `<st-app>`.
+Loader дописывает карточки в контейнер вне шаблона приложения, хуки обновляют поля приложения:
+
+```html
+<div id="cards"></div>
+<st-app app="more">
+    <button #if="!done" #attr="{ disabled: busy }" @click="next()">Показать ещё</button>
+</st-app>
+```
+
+```js
+let more = null;                       // экземпляр <st-app>, берётся в setup
+
+let cards = new Loader({
+    target: '#cards',
+    source: 'items',                   // JSON: { items: [...], has_more: true }
+    render: p => Loader.html`<article class="card"><h3>${p.title}</h3><span>${p.price} €</span></article>`,
+    on_load(response) { more.page++; more.done = !response.has_more; },
+    on_complete()     { more.busy = false; },    // и при успехе, и при ошибке
+});
+
+App.create({
+    app: 'more',
+    page: 0, busy: false, done: false,
+    setup() { more = this; },
+    next() {
+        this.busy = true;
+        cards.load({ url: '/api/catalog', data: { page: this.page + 1 } });   // mode по умолчанию - append
+    },
+});
+```
+
+Для постраничной навигации вместо догрузки передайте `mode: 'replace'`: `cards.load({ url, data: { page }, mode: 'replace' })`.
+Пока идёт запрос, повторный `load()` игнорируется (`allow_interrupt: false`), а на контейнере стоит `state="loading"`.
+
 Один инстанс на HTML и JSON одновременно:
 
 ```js
@@ -104,7 +139,7 @@ let loader = new Loader({
     formats: {
         html: { source: '.card' },                                  // render = identity
         json: { source: 'products', render: p => Loader.html`
-            <article class="card"><h3>${p.title}</h3><span>${p.price} ₽</span></article>` },
+            <article class="card"><h3>${p.title}</h3><span>${p.price} €</span></article>` },
     },
 });
 

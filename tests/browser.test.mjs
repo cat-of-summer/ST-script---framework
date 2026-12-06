@@ -1756,6 +1756,30 @@ await test('Shape: svg-фон, клип, пересчёт при ресайзе 
     await page.close();
 });
 
+await test('Shape: data-shape-ready ставится после расчёта, curves сохраняет кривые', async () => {
+    let page = await open(`<div id="a" style="width:200px;height:100px" shape="200 100 | M0 100C0 20 200 20 200 100H0Z"></div><div id="b" style="width:200px;height:100px;display:none" shape="200 100 | M0 0H200V100H0Z"></div>`, ['shape']);
+    let result = await page.evaluate(async () => {
+        let before = document.querySelector('#a').hasAttribute('data-shape-ready');
+        let flat = new Shape({ target: '#a', scale: 0 });
+        let flatD = flat.elements[0].querySelector('path').getAttribute('d');
+        let ready = document.querySelector('#a').hasAttribute('data-shape-ready');
+        flat.destroy();
+        let cleared = document.querySelector('#a').hasAttribute('data-shape-ready');
+        let curved = new Shape({ target: '#a', scale: 0, curves: true });
+        let curvedD = document.querySelector('#a path').getAttribute('d');
+        new Shape({ target: '#b', scale: 0 });
+        let hidden = document.querySelector('#b').hasAttribute('data-shape-ready');
+        document.querySelector('#b').style.display = '';
+        await new Promise(r => setTimeout(r, 80));
+        return { before, flatD, ready, cleared, curvedD, hidden, shown: document.querySelector('#b').hasAttribute('data-shape-ready') };
+    });
+    eq([result.before, result.ready, result.cleared], [false, true, false], 'метка появляется после расчёта и уходит в destroy');
+    eq(result.flatD, 'M0 100L200 100L0 100Z', 'без curves кривая - отрезок');
+    eq(result.curvedD.includes('C'), true, 'curves: в пути есть кривая');
+    eq([result.hidden, result.shown], [false, true], 'скрытый элемент готов после появления размера');
+    await page.close();
+});
+
 await test('Shape: фигура брейкпоинта и смена атрибута', async () => {
     let page = await open(`<div id="c" style="width:100px;height:100px" shape="100 100 | M0 0H100V100H0Z" shape-md="100 100 | M20 0H100V100H0V20Z"></div>`, ['shape']);
     let result = await page.evaluate(async () => {
@@ -2129,6 +2153,40 @@ await test('Select.refresh без аргумента: новые select подн
     });
     eq(result, [1, ['b'], 'b'], 'новый select обёрнут');
     eq(page.errors, [], 'без ошибок');
+    await page.close();
+});
+
+await test('App: атрибут ready после отрисовки, debug подсказывает про undefined', async () => {
+    let page = await open(`<st-app app="rd" debug><b>{{ obj.lable }}</b><i #for="x in rows">{{ x }}</i></st-app>`);
+    let warns = [];
+    page.on('console', m => m.type() === 'warning' && warns.push(m.text()));
+    let result = await page.evaluate(async () => {
+        App.create({ app: 'rd', obj: { label: 'a' }, rows: undefined });
+        let el = document.querySelector('st-app');
+        let early = el.hasAttribute('ready');
+        await new Promise(r => setTimeout(r, 60));
+        return { early, ready: el.hasAttribute('ready') };
+    });
+    eq(result.ready, true, 'ready ставится после первой отрисовки');
+    eq(warns.some(w => w.includes('obj.lable') && w.includes('undefined')), true, 'debug: опечатка в поле');
+    eq(warns.some(w => w.includes('#for="rows"') || w.includes('#for="x in rows"') || w.includes('rows')), true, 'debug: #for по undefined');
+    await page.close();
+});
+
+await test('App: готовые стили cloak и busy, отключение через meta', async () => {
+    let page = await open(`<st-app app="cl" cloak><b>x</b></st-app>`);
+    let r = await page.evaluate(() => {
+        let el = document.querySelector('st-app');
+        el.setAttribute('busy', '');
+        return { style: document.querySelectorAll('style[data-st-app]').length,
+                 busy: getComputedStyle(el).pointerEvents, hidden: getComputedStyle(el.querySelector('b')).visibility };
+    });
+    eq([r.style, r.busy, r.hidden], [1, 'none', 'hidden'], 'стили вставлены один раз и действуют до ready');
+    await page.close();
+    html = `<!doctype html><html><head><meta charset="utf-8"><meta name="st-app-styles" content="off">${UNTIL}<script src="/dist/app.min.js"></script></head><body></body></html>`;
+    page = await context.newPage();
+    await page.goto(ORIGIN + '/');
+    eq(await page.evaluate(() => document.querySelectorAll('style[data-st-app]').length), 0, 'meta off - стили не вставляются');
     await page.close();
 });
 
