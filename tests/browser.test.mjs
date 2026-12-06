@@ -40,12 +40,13 @@ await context.route('**/*', route => {
 const UNTIL = `<script>window.until = (fn, ms = 3000) => new Promise(r => { let end = Date.now() + ms; let t = () => fn() || Date.now() > end ? r() : setTimeout(t, 10); t(); });</script>`;
 
 // Открывает страницу с разметкой body и подключёнными модулями.
-async function open(body, modules = ['app'], url = '/') {
+async function open(body, modules = ['app'], url = '/', setup) {
     html = `<!doctype html><html><head><meta charset="utf-8">${UNTIL}${modules.map(m => `<script src="/dist/${m}.min.js"></script>`).join('')}</head><body>${body}</body></html>`;
     let page = await context.newPage();
     let errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text()); });
+    await setup?.(page);
     await page.goto(ORIGIN + url);
     page.errors = errors;
     return page;
@@ -1807,7 +1808,8 @@ const DATEPICKER = `<st-app app="form"><form>
 <st-app app="datepicker" id="inline" :inline="true"></st-app>`;
 
 async function datepicker() {
-    let page = await open(DATEPICKER, ['app', 'app/form', 'app/datepicker']);
+    // Дата зафиксирована: «сегодня» в тестах всегда 2026-10-15, иначе сетка открывается на текущем месяце.
+    let page = await open(DATEPICKER, ['app', 'app/form', 'app/datepicker'], '/', p => p.clock.setFixedTime(new Date('2026-10-15T12:00:00')));
     await page.evaluate(async () => {
         App.create(Form);
         App.create(Datepicker);
