@@ -2238,6 +2238,65 @@ await test('Typograf: body с height: 100% обрабатывает новый �
     await page.close();
 });
 
+await test('Typograf: вставка блока обходит только его, а не весь body', async () => {
+    let page = await open(`<main>${'<section><p>Она пришла в дом на закате</p></section>'.repeat(50)}</main>`, ['typograf']);
+    let result = await page.evaluate(async () => {
+        let asked = new Set(), native = getComputedStyle, applied = 0;
+        new Typograf({ target: 'body', on_apply: () => applied++ });
+        window.getComputedStyle = (el, ...rest) => (asked.add(el), native(el, ...rest));
+        let tick = () => new Promise(r => setTimeout(r, 0));
+        let old = () => [...asked].filter(el => el.closest('section')).length;
+
+        // ScrollTrigger так меряет 100vh: положил пустой div и сразу убрал
+        let probe = document.createElement('div');
+        document.body.append(probe); probe.remove();
+        await tick();
+        let empty = [asked.size < 5, applied];
+
+        asked.clear();
+        let modal = document.createElement('div');
+        modal.innerHTML = '<p>Окно в углу</p>';
+        document.body.append(modal);
+        await tick();
+        let added = [old(), modal.textContent, applied];
+
+        // замена страницы: новое содержимое и правка внутри него — за один проход
+        asked.clear();
+        let reads = 0; window.getComputedStyle = (el, ...rest) => (el.matches('.new p') && reads++, native(el, ...rest));
+        let main = document.querySelector('main');
+        main.innerHTML = '<section class="new"><p>Текст в блоке</p></section>';
+        main.querySelector('section').append(Object.assign(document.createElement('p'), { textContent: 'Ещё в блоке' }));
+        await tick();
+        return { empty, added, page: main.textContent, once: reads <= 5 };
+    });
+    let nb = s => s.replace(/~/g, '\u00a0');
+    eq(result, { empty: [true, 1], added: [0, nb('Окно в~углу'), 2], page: nb('Текст в~блокеЕщё в~блоке'), once: true }, 'обойдено только новое');
+    await page.close();
+});
+
+await test('Typograf: блок между строками меняет их, рядом с блоками - нет', async () => {
+    let page = await open(`<div id="a">Он жил в доме <b>долго</b></div><div id="b"><p>Один в поле</p></div><div id="c">Первая в ряду<br></div>`, ['typograf']);
+    let result = await page.evaluate(async () => {
+        new Typograf({ target: 'body' });
+        let [a, b, c] = ['a', 'b', 'c'].map(id => document.getElementById(id)), tick = () => new Promise(r => setTimeout(r, 0));
+        // блок разорвал строку: теперь "долго" одно на строке, а "доме" — последнее слово своей
+        let block = Object.assign(document.createElement('div'), { textContent: 'Вставка в строку' });
+        a.insertBefore(block, a.querySelector('b'));
+        b.append(Object.assign(document.createElement('p'), { textContent: 'Два в поле' }));
+        c.append(Object.assign(document.createElement('p'), { textContent: 'Вторая в ряду' }));
+        await tick();
+        let split = a.textContent;
+        block.remove();
+        await tick();
+        let joined = a.textContent;
+        a.append(' и в саду');
+        await tick();
+        return [split, joined, a.textContent, b.textContent, c.textContent].map(s => s.replace(/\u00a0/g, '~'));
+    });
+    eq(result, ['Он жил в~доме Вставка в~строкудолго', 'Он жил в~доме~долго', 'Он жил в~доме долго и~в~саду', 'Один в~полеДва в~поле', 'Первая в~рядуВторая в~ряду'], 'склейки строк и блоков');
+    await page.close();
+});
+
 await test('Typograf и Observer: target функцией пересканируется в refresh()', async () => {
     let page = await open(`<div id="host"><p class="t">a</p></div>`, ['typograf', 'observer']);
     let result = await page.evaluate(() => {

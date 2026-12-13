@@ -10,7 +10,20 @@ const written = new WeakMap();
 // Склейка идёт сквозь элементы с display: inline / contents — их текст часть строки соседей.
 // Прочие — границы прогона; блочные к тому же заканчивают строку (там работает last_word)
 const display = el => getComputedStyle(el).display;
-const inline = node => node.nodeType == Node.TEXT_NODE || /^(inline|contents)$/.test(display(node));
+const flows = mode => /^(inline|contents)$/.test(mode);
+const inline = node => node.nodeType == Node.TEXT_NODE || flows(display(node));
+// строка из style.whiteSpace, в которой пробелы значимы
+const preformatted = space => /^(pre|break-spaces)/.test(space);
+
+// Узел стоит в строке вместе с соседями: текст, inline, contents, inline-block
+const in_line = node => node.nodeType == Node.TEXT_NODE
+    ? /\S/.test(node.nodeValue)
+    : node.nodeType == Node.ELEMENT_NODE && /^(inline|contents)/.test(display(node));
+// Сосед по DOM стоит в строке. Пробелы и комментарии не в счёт, <br> строку кончает
+const touches = (node, side) => {
+    while (node && node.nodeType != Node.ELEMENT_NODE && !in_line(node)) node = node[side];
+    return !!node && node.nodeName != 'BR' && in_line(node);
+};
 
 export default class Typograf {
 
@@ -184,6 +197,30 @@ export default class Typograf {
         return p;
     }
 
+    // Что пересчитать после вставки или удаления узлов. Отдельный блок строк вокруг себя не меняет: нужен
+    // только он сам, а не весь родитель. Иначе — блок, в котором всё произошло
+    #parts_of(record, target) {
+        let { target: parent, addedNodes, removedNodes } = record;
+        let whole = () => [this.#block_of(parent, target)];
+        if (inline(parent)) return whole();
+
+        for (let node of removedNodes) {
+            if (node.nodeType == Node.TEXT_NODE && in_line(node)) return whole();
+            if (node.nodeType == Node.ELEMENT_NODE
+                && (touches(record.previousSibling, 'previousSibling') || touches(record.nextSibling, 'nextSibling'))) return whole();
+        }
+
+        let parts = [];
+        for (let node of addedNodes) {
+            if (node.parentNode !== parent) continue; // уже ушёл: об этом есть своя запись
+            if (in_line(node)) return whole();
+            if (node.nodeType != Node.ELEMENT_NODE) continue;
+            if (touches(node.previousSibling, 'previousSibling') || touches(node.nextSibling, 'nextSibling')) return whole();
+            parts.push(node);
+        }
+        return parts;
+    }
+
     #mutated(records) {
         let blocks = new Map();
         let live = false;
@@ -214,13 +251,21 @@ export default class Typograf {
             if (!st.near) continue;
 
             let set = blocks.get(target) ?? new Set();
-            set.add(this.#block_of(r.target, target));
+            for (let part of r.type == 'childList' ? this.#parts_of(r, target) : [this.#block_of(r.target, target)]) set.add(part);
             blocks.set(target, set);
         }
 
         for (let [target, set] of blocks) {
-            for (let block of set) if (block.isConnected) this.#process(block);
+            // блок внутри другого из набора обойдётся вместе с ним
+            let covered = block => {
+                for (let p = block; p !== target && (p = p.parentNode);)
+                    if (set.has(p)) return !preformatted(getComputedStyle(block.parentNode).whiteSpace);
+                return false;
+            };
             this.#states.get(target).dirty = false;
+            let changed = [...set].filter(block => block.isConnected && !covered(block));
+            if (!changed.length) continue;
+            for (let block of changed) this.#process(block);
             this.#call('on_apply', target);
         }
 
@@ -242,6 +287,9 @@ export default class Typograf {
         let runs = [], run = [];
         let close = tail => { if (run.length) runs.push([run, tail]); run = []; };
 
+        // предки уже проверены: skip смотрим только на самом элементе
+        let skips = node => { try { return node.matches(this.#params.skip); } catch { return false; } };
+
         let walk = (parent) => {
             for (let node of parent.childNodes) {
                 if (node.nodeType == Node.TEXT_NODE) { run.push(node); continue; }
@@ -249,17 +297,17 @@ export default class Typograf {
 
                 if (node.nodeName == 'BR') { close(true); continue; }
 
-                let skip = this.#skipped(node), mode = display(node);
-                if (/^(inline|contents)$/.test(mode) && !skip) { walk(node); continue; }
+                let skip = skips(node), { display: mode, whiteSpace } = getComputedStyle(node);
+                if (flows(mode) && !skip) { walk(node); continue; }
 
                 // граница прогона: блок, inline-block, замещаемый или пропускаемый элемент
                 let block = !mode.startsWith('inline');
                 close(block);
-                if (!skip && !Typograf.#preformatted(node)) walk(node), close(block);
+                if (!skip && !preformatted(whiteSpace)) walk(node), close(block);
             }
         };
 
-        if (Typograf.#preformatted(block)) return;
+        if (preformatted(getComputedStyle(block).whiteSpace)) return;
         walk(block);
         close(true);
 
@@ -273,10 +321,6 @@ export default class Typograf {
                 if (node.nodeValue !== out[i]) node.nodeValue = out[i];
             });
         }
-    }
-
-    static #preformatted(el) {
-        return /^(pre|break-spaces)/.test(getComputedStyle(el).whiteSpace);
     }
 
     // вернуть исходный текст узлам, которые с тех пор никто не менял
