@@ -1,7 +1,10 @@
 import { element, elements, find, own, rescannable } from '../_traits/hasInstanceSymbol.js';
 import { RULES, glue, text } from './_engine.js';
 
-const CALLBACKS = ['before_init', 'on_init', 'on_apply'];
+const CALLBACKS = ['before_init', 'on_init', 'before_apply', 'on_apply'];
+
+// overrides: false и ответ false из before_apply — все правила выключены
+const OFF = Object.fromEntries(Object.keys(RULES).map(rule => [rule, false]));
 
 // Общие на все инстансы: исходный текст узла до первой правки и то, что записано последним
 const originals = new WeakMap();
@@ -12,17 +15,23 @@ const written = new WeakMap();
 const display = el => getComputedStyle(el).display;
 const flows = mode => /^(inline|contents)$/.test(mode);
 const inline = node => node.nodeType == Node.TEXT_NODE || flows(display(node));
-// строка из style.whiteSpace, в которой пробелы значимы
-const preformatted = space => /^(pre|break-spaces)/.test(space);
+// значение style.whiteSpace, при котором значим только перевод строки: он кончает строку, как <br>
+const breaks = space => /^(pre-line|preserve-breaks)/.test(space);
+// значение style.whiteSpace, при котором значимы и пробелы: такой текст не трогаем
+const preformatted = space => /^(pre|break-spaces)/.test(space) && !breaks(space);
 
 // Узел стоит в строке вместе с соседями: текст, inline, contents, inline-block
-const in_line = node => node.nodeType == Node.TEXT_NODE
+const in_line = (node, mode) => node.nodeType == Node.TEXT_NODE
     ? /\S/.test(node.nodeValue)
-    : node.nodeType == Node.ELEMENT_NODE && /^(inline|contents)/.test(display(node));
-// Сосед по DOM стоит в строке. Пробелы и комментарии не в счёт, <br> строку кончает
+    : node.nodeType == Node.ELEMENT_NODE && /^(inline|contents)/.test(mode ?? display(node));
+// Сосед по DOM стоит в строке. Пробелы, комментарии и скрытые элементы не в счёт, <br> строку кончает
 const touches = (node, side) => {
-    while (node && node.nodeType != Node.ELEMENT_NODE && !in_line(node)) node = node[side];
-    return !!node && node.nodeName != 'BR' && in_line(node);
+    for (; node; node = node[side]) {
+        let mode = node.nodeType == Node.ELEMENT_NODE ? display(node) : null;
+        if (in_line(node, mode)) return node.nodeName != 'BR';
+        if (mode && mode != 'none') return false;
+    }
+    return false;
 };
 
 export default class Typograf {
@@ -35,6 +44,8 @@ export default class Typograf {
     #done = new WeakSet();
     #io = null;
     #mo = null;
+    #width = innerWidth;
+    #timer = null;
 
     static find = find;
 
@@ -49,6 +60,7 @@ export default class Typograf {
         return new Typograf({
             ...this.#params, ...this.#methods, ...params,
             rules: { ...this.#params.rules, ...params.rules },
+            overrides: { ...this.#params.overrides, ...params.overrides },
             parent: this,
         });
     }
@@ -60,6 +72,7 @@ export default class Typograf {
             live: false,
             lazy: true,
             rules: {},
+            overrides: {},
             skip: 'script, style, noscript, template, code, pre, textarea, kbd, samp, var, svg, math, '
                 + '[contenteditable]:not([contenteditable="false"]), [typograf-skip]',
             ...Object.fromEntries(CALLBACKS.map(k => [k, () => {}])),
@@ -93,6 +106,8 @@ export default class Typograf {
         if (this.#params.live && rescannable(this.#params.target))
             this.#mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 
+        window.addEventListener('resize', this.#resized, { passive: true });
+
         for (let el of elements(this.#params.target)) this.#bind(el);
 
         this.on_init(this.#params);
@@ -116,11 +131,24 @@ export default class Typograf {
         return this;
     }
 
-    // обработать сейчас, мимо ленивости
+    // Обработать сейчас, мимо ленивости и не дожидаясь MutationObserver. Кроме целей берёт и элементы
+    // внутри них: так текст готов до замера или до разбивки на строки
     apply(target) {
-        for (let el of target == null ? this.elements : elements(target))
-            if (this.#states.has(el)) this.#apply(el);
+        for (let el of target == null ? this.elements : elements(target)) {
+            if (this.#states.has(el)) { this.#apply(el); continue; }
+            let owner = this.#target_of(el);
+            if (owner) this.#call('on_apply', owner, this.#process(this.#block_of(el, owner)));
+        }
         return this;
+    }
+
+    // Типографика строки по правилам элемента, в котором она стоит (или встанет): overrides,
+    // before_apply, skip и white-space. Без элемента — по общим правилам
+    text(str, el) {
+        if (!el) return text(str, this.#params.rules);
+        let { whiteSpace } = getComputedStyle(el);
+        if (this.#skipped(el) || preformatted(whiteSpace)) return str;
+        return text(str, this.#rules_for(el, breaks(whiteSpace)));
     }
 
     // Пересканировать target, отпустить ушедшие из DOM, пересчитать цели у экрана
@@ -143,7 +171,23 @@ export default class Typograf {
         for (let el of [...this.#states.keys()]) this.#release(el);
         this.#io.disconnect();
         this.#mo.disconnect();
+        window.removeEventListener('resize', this.#resized);
+        clearTimeout(this.#timer);
     }
+
+    // На другой ширине media-запрос мог сменить white-space, display или скрыть <br>: строки
+    // собираются заново. Высота (панель мобильного браузера) ни на что не влияет
+    #resized = () => {
+        if (innerWidth === this.#width) return;
+        clearTimeout(this.#timer);
+        this.#timer = setTimeout(() => {
+            this.#width = innerWidth;
+            for (let [el, st] of this.#states) {
+                st.dirty = true;
+                if (st.near || !this.#params.lazy) this.#apply(el, true);
+            }
+        }, 100);
+    };
 
     #bind(el) {
         if (this.#states.has(el)) return;
@@ -181,6 +225,30 @@ export default class Typograf {
     #skipped(node) {
         let el = node.nodeType == Node.ELEMENT_NODE ? node : node.parentElement;
         try { return !!el?.closest(this.#params.skip); } catch { return false; }
+    }
+
+    // Правила элемента: общие, поверх них — overrides предков и его собственные, от внешнего к внутреннему
+    #cascade(el, memo) {
+        if (!el) return this.#params.rules;
+        if (memo.has(el)) return memo.get(el);
+
+        let rules = this.#cascade(el.parentElement, memo);
+        for (let [selector, change] of Object.entries(this.#params.overrides)) {
+            let hit; try { hit = el.matches(selector); } catch { hit = false; }
+            if (hit) rules = change === false ? OFF : change === true ? this.#params.rules : { ...rules, ...change };
+        }
+        memo.set(el, rules);
+        return rules;
+    }
+
+    // Правила для текста, который лежит прямо в элементе
+    #rules_for(el, lines, memo = new Map()) {
+        let rules = Object.keys(this.#params.overrides).length ? this.#cascade(el, memo) : this.#params.rules;
+        if (this.#methods.before_apply) {
+            rules = { ...rules };
+            if (this.#call('before_apply', el, rules) === false) rules = OFF;
+        }
+        return lines ? { ...rules, lines } : rules;
     }
 
     // цель, внутри которой лежит узел
@@ -265,24 +333,24 @@ export default class Typograf {
             this.#states.get(target).dirty = false;
             let changed = [...set].filter(block => block.isConnected && !covered(block));
             if (!changed.length) continue;
-            for (let block of changed) this.#process(block);
-            this.#call('on_apply', target);
+            this.#call('on_apply', target, [...new Set(changed.flatMap(block => this.#process(block)))]);
         }
 
         if (live) this.#scan();
     }
 
-    #apply(el) {
+    // quiet — пересчёт без повода со стороны текста: хук вызывается, только если он что-то изменил
+    #apply(el, quiet = false) {
         let st = this.#states.get(el);
         if (!st) return;
         st.dirty = false;
-        this.#process(el);
-        this.#call('on_apply', el);
+        let changed = this.#process(el);
+        if (!quiet || changed.length) this.#call('on_apply', el, changed);
     }
 
-    // Обойти поддерево, разбить текст на прогоны и склеить каждый
+    // Обойти поддерево, разбить текст на прогоны и склеить каждый. Возвращает элементы, чей текст изменился
     #process(block) {
-        if (this.#skipped(block)) return;
+        if (this.#skipped(block)) return [];
 
         let runs = [], run = [];
         let close = tail => { if (run.length) runs.push([run, tail]); run = []; };
@@ -290,37 +358,59 @@ export default class Typograf {
         // предки уже проверены: skip смотрим только на самом элементе
         let skips = node => { try { return node.matches(this.#params.skip); } catch { return false; } };
 
-        let walk = (parent) => {
+        // правила текста — по элементу, в котором он лежит; memo — каскад overrides на один обход
+        let rules = new Map(), memo = new Map();
+
+        let walk = (parent, space) => {
             for (let node of parent.childNodes) {
-                if (node.nodeType == Node.TEXT_NODE) { run.push(node); continue; }
+                if (node.nodeType == Node.TEXT_NODE) {
+                    if (!rules.has(parent)) rules.set(parent, this.#rules_for(parent, breaks(space), memo));
+                    run.push(node);
+                    continue;
+                }
                 if (node.nodeType != Node.ELEMENT_NODE) continue;
 
-                if (node.nodeName == 'BR') { close(true); continue; }
+                let { display: mode, whiteSpace } = getComputedStyle(node);
+                let skip = skips(node) || preformatted(whiteSpace);
 
-                let skip = skips(node), { display: mode, whiteSpace } = getComputedStyle(node);
-                if (flows(mode) && !skip) { walk(node); continue; }
+                // скрытый элемент строку не прерывает; его собственный текст — отдельные прогоны
+                if (mode == 'none') {
+                    if (skip || node.nodeName == 'BR') continue;
+                    let outer = run;
+                    run = [];
+                    walk(node, whiteSpace);
+                    close(true);
+                    run = outer;
+                    continue;
+                }
+
+                if (node.nodeName == 'BR') { close(true); continue; }
+                if (flows(mode) && !skip) { walk(node, whiteSpace); continue; }
 
                 // граница прогона: блок, inline-block, замещаемый или пропускаемый элемент
                 let block = !mode.startsWith('inline');
                 close(block);
-                if (!skip && !preformatted(whiteSpace)) walk(node), close(block);
+                if (!skip) walk(node, whiteSpace), close(block);
             }
         };
 
-        if (preformatted(getComputedStyle(block).whiteSpace)) return;
-        walk(block);
+        let { whiteSpace } = getComputedStyle(block);
+        if (preformatted(whiteSpace)) return [];
+        walk(block, whiteSpace);
         close(true);
 
+        let changed = new Set();
         for (let [nodes, tail] of runs) {
             let parts = nodes.map(n => originals.has(n) && n.nodeValue === written.get(n) ? originals.get(n) : n.nodeValue);
-            let out = glue(parts, { ...this.#params.rules, last_word: this.#params.rules.last_word && tail });
+            let out = glue(parts, nodes.map(n => rules.get(n.parentNode)), tail);
 
             nodes.forEach((node, i) => {
                 if (!originals.has(node) || node.nodeValue !== written.get(node)) originals.set(node, node.nodeValue);
                 written.set(node, out[i]);
-                if (node.nodeValue !== out[i]) node.nodeValue = out[i];
+                if (node.nodeValue !== out[i]) node.nodeValue = out[i], changed.add(node.parentNode);
             });
         }
+        return [...changed];
     }
 
     // вернуть исходный текст узлам, которые с тех пор никто не менял
@@ -336,6 +426,6 @@ export default class Typograf {
 
     // ошибка в пользовательском хуке не должна ронять обработку
     #call(hook, ...args) {
-        try { this[hook](...args); } catch (e) { console.error(e); }
+        try { return this[hook](...args); } catch (e) { console.error(e); }
     }
 }

@@ -13,7 +13,7 @@ two flavours per module:
 | Module                | Global / element    | Notes                                            |
 | --------------------- | ------------------- | ------------------------------------------------ |
 | `modal`               | `window.Modal`      | Modal windows.                                   |
-| `typograf`            | `window.Typograf`   | Неразрывные пробелы: предлоги, частицы, числа, последнее слово. |
+| `typograf`            | `window.Typograf`   | Неразрывные пробелы: предлоги, частицы, числа, последнее слово; свои правила, `overrides` по селектору. |
 | `cookie`              | `window.Cookie`     | Cookie helpers (JSON for non-strings).           |
 | `core`                | `window.Core`       | Utilities (`merge`, `getRandomChars`, `uuid`, `plural`, `escape`, `copy`, `download`, `fetch`). |
 | `observer`            | `window.Observer`   | Scroll animations: `[state]`, `--progress`, stagger, cross. |

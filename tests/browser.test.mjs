@@ -2304,6 +2304,90 @@ await test('Typograf: блок между строками меняет их, р
     await page.close();
 });
 
+const tilde = `<script>window.seen = el => (typeof el == 'string' ? document.querySelector(el) : el).textContent.replace(/\\u00a0/g, '~');</script>`;
+
+await test('Typograf: pre-line склеивается построчно, переводы строк целы', async () => {
+    let page = await open(`${tilde}<p id="a" style="white-space: pre-line">Составы без компромиссов \n— мы в доме</p><p id="b" style="white-space: pre-wrap">жил в доме</p>
+        <p id="c">жил <span style="white-space: pre">в доме</span></p>`, ['typograf']);
+    let result = await page.evaluate(() => {
+        new Typograf({ target: 'body' });
+        return [seen('#a'), seen('#b'), seen('#c')];
+    });
+    eq(result, ['Составы без~компромиссов \n— мы в~доме', 'жил в доме', 'жил в доме'], 'строки по отдельности, pre и pre-wrap не тронуты');
+    await page.close();
+});
+
+await test('Typograf: скрытые <br> и элементы строку не прерывают', async () => {
+    let page = await open(`${tilde}<style>.off { display: none }</style><p id="a">каждый партнер<br class="off"> — наша любовь</p><p id="b">каждый партнер<br> — наша любовь</p>
+        <p id="c">жил в<span class="off"> доме в саду</span> городе у реки</p>`, ['typograf']);
+    let result = await page.evaluate(() => {
+        new Typograf({ target: 'body', rules: { last_word: false } });
+        return [seen('#a'), seen('#b'), seen('#c')];
+    });
+    eq(result, ['каждый партнер~— наша любовь', 'каждый партнер — наша любовь', 'жил в доме в~саду~городе у~реки'], 'текст вокруг скрытого — одна строка');
+    await page.close();
+});
+
+await test('Typograf: смена ширины пересчитывает строки', async () => {
+    let page = await open(`${tilde}<style>@media (min-width: 800px) { p { white-space: pre-line } br { display: none } }</style><p id="a">без слов \n— мы тут</p><p id="b">партнер<br> — любовь</p>`, ['typograf']);
+    let calls = () => page.evaluate(() => [seen('#a'), seen('#b'), applied]);
+    await page.setViewportSize({ width: 1000, height: 600 });
+    await page.evaluate(() => { window.applied = 0; window.typograf = new Typograf({ target: 'body', rules: { last_word: false }, on_apply: () => applied++ }); });
+    let wide = ['без~слов \n— мы тут', 'партнер~— любовь'], narrow = ['без~слов~— мы тут', 'партнер — любовь'];
+    // склейка через перевод строки съедает его, но исходный текст помнится
+    eq(await calls(), [...wide, 1], 'широкий экран');
+    await page.setViewportSize({ width: 500, height: 600 });
+    await page.evaluate(() => until(() => applied === 2));
+    eq(await calls(), [...narrow, 2], 'узкий экран');
+    await page.setViewportSize({ width: 1000, height: 600 });
+    await page.evaluate(() => until(() => applied === 3));
+    eq(await calls(), [...wide, 3], 'обратно');
+    await page.setViewportSize({ width: 1010, height: 600 });
+    await page.evaluate(() => new Promise(r => setTimeout(r, 250)));
+    eq(await calls(), [...wide, 3], 'тот же режим: текст и on_apply не тронуты');
+    await page.evaluate(() => typograf.destroy());
+    await page.setViewportSize({ width: 500, height: 600 });
+    await page.evaluate(() => new Promise(r => setTimeout(r, 250)));
+    eq(await calls(), ['без слов \n— мы тут', 'партнер — любовь', 3], 'после destroy пересчёта нет');
+    await page.close();
+});
+
+await test('Typograf: overrides и before_apply', async () => {
+    let page = await open(`${tilde}<p id="a">жил в доме у реки</p><div class="off"><p id="b">жил в доме</p><p id="c" class="on">жил в доме</p><p id="d" class="some">в доме 5 лет</p></div>
+        <p id="e">в доме <b class="off">в саду</b> у реки</p><p id="f" data-raw>в доме</p><p id="g" class="title">только мы</p>`, ['typograf']);
+    let result = await page.evaluate(() => {
+        let typograf = new Typograf({
+            target: 'body',
+            rules: { last_word: false },
+            overrides: { '.off': false, '.on': true, '.some': { numbers: true }, '.title': { words: ['только'] }, '((': false },
+            before_apply(el, rules) {
+                if (el.matches('[data-raw]')) return false;
+                if (el.id == 'a') rules.words = false;
+            },
+        });
+        let out = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(id => seen('#' + id));
+        let copy = typograf.clone({ target: null, overrides: { '.title': false } });
+        return [...out, Object.keys(copy.params.overrides).length, copy.params.overrides['.title'], typograf.text('в доме', document.querySelector('#b')), seen(Object.assign(document.createElement('i'), { textContent: typograf.text('в доме') }))];
+    });
+    eq(result, ['жил в доме у реки', 'жил в доме', 'жил в~доме', 'в доме 5~лет', 'в~доме в саду у~реки', 'в доме', 'только~мы', 5, false, 'в доме', 'в~доме'], 'правила по элементам');
+    eq(page.errors, [], 'без ошибок');
+    await page.close();
+});
+
+await test('Typograf: apply() для элемента внутри цели, text() по элементу, список изменённых', async () => {
+    let page = await open(`${tilde}<main><h2 style="white-space: pre-line">жил</h2><p>жил</p></main><pre>a</pre>`, ['typograf']);
+    let result = await page.evaluate(() => {
+        let log = [], typograf = new Typograf({ target: 'body', rules: { last_word: false }, on_apply: (el, changed) => log.push([el.localName, changed.map(e => e.localName)]) });
+        let h2 = document.querySelector('h2');
+        h2.textContent = 'без слов \n— в доме';
+        typograf.apply(h2);   // синхронно, до MutationObserver
+        let now = seen(h2), outside = new Typograf({ target: null }).apply(h2).elements.length;
+        return [now, log, outside, typograf.text('без слов \n— мы', h2).replace(/\u00a0/g, '~'), typograf.text('в доме', document.querySelector('pre'))];
+    });
+    eq(result, ['без~слов \n— в~доме', [['body', []], ['body', ['h2']]], 0, 'без~слов \n— мы', 'в доме'], 'обработано сразу, по правилам элемента');
+    await page.close();
+});
+
 await test('Typograf и Observer: target функцией пересканируется в refresh()', async () => {
     let page = await open(`<div id="host"><p class="t">a</p></div>`, ['typograf', 'observer']);
     let result = await page.evaluate(() => {

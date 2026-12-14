@@ -113,6 +113,22 @@
   </div>
 
   <!-- ===================================================================== -->
+  <h2>Настройка по месту</h2>
+  <div class="grid" id="config">
+    <div class="card"><h3>pre-line — строки из макета</h3>
+      <p typograf class="pre-line">Составы без компромиссов
+— мы строги в том, как их делаем</p></div>
+    <div class="card"><h3>rules.words — своё слово</h3>
+      <p typograf>Берём только лучшее сырьё и только доказанные формулы.</p></div>
+    <div class="card"><h3>своё правило — Gentle Mode</h3>
+      <p typograf>Новая линия Gentle Mode уже в продаже.</p></div>
+    <div class="card"><h3>overrides: '.quiet': false</h3>
+      <p typograf class="quiet">Все правила в этом абзаце выключены, но <b class="loud">в этом теге и в нём</b> работают.</p></div>
+    <div class="card"><h3>before_apply — lang="en"</h3>
+      <p typograf lang="en">Page 5 of 10 — left as is.</p></div>
+  </div>
+
+  <!-- ===================================================================== -->
   <h2>Что не трогается</h2>
   <div class="grid" id="skip">
     <div class="card"><h3>code внутри текста</h3>
@@ -124,10 +140,6 @@
       <div typograf><div contenteditable id="editor">Печатайте здесь и в любом месте: текст не правится под курсором.</div></div></div>
     <div class="card"><h3>[typograf-skip]</h3>
       <p typograf>Обычный текст в доме. <span typograf-skip>А этот в доме не трогаем.</span></p></div>
-    <div class="card"><h3>white-space: pre-line</h3>
-      <p typograf class="pre-line">Строки
-в доме
-и в саду</p></div>
     <div class="card"><h3>textarea</h3>
       <div typograf><textarea rows="3" style="width:100%">Текст в поле и в форме</textarea></div></div>
   </div>
@@ -222,6 +234,12 @@
     typograf = new Typograf({
       target: '[typograf]',
       live: true,
+      rules: {
+        words: ['только'],
+        brand: (left, right) => left == 'Gentle' && right == 'Mode' || undefined,
+      },
+      overrides: { '.quiet': false, '.loud': true },
+      before_apply(el) { if (el.closest('[lang=en]')) return false; },
       on_apply(el) {
         applied++;
         $('status').textContent = `целей: ${this.elements.length}, обработок: ${applied}`;
