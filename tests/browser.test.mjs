@@ -36,8 +36,9 @@ await context.route('**/*', route => {
 });
 
 // Ждёт условия, а не фиксированную паузу: анимации Modal идут через requestAnimationFrame,
-// и в контейнере кадр может прийти позже любых разумных 200 мс.
-const UNTIL = `<script>window.until = (fn, ms = 3000) => new Promise(r => { let end = Date.now() + ms; let t = () => fn() || Date.now() > end ? r() : setTimeout(t, 10); t(); });</script>`;
+// и в контейнере кадр может прийти позже любых разумных 200 мс. Предел - в шагах, а не по Date.now():
+// clock.setFixedTime календаря останавливает часы всему контексту.
+const UNTIL = `<script>window.until = (fn, ms = 3000) => new Promise(r => { let left = ms / 10; let t = () => fn() || left-- <= 0 ? r() : setTimeout(t, 10); t(); });</script>`;
 
 // Открывает страницу с разметкой body и подключёнными модулями.
 async function open(body, modules = ['app'], url = '/', setup) {
@@ -2550,8 +2551,9 @@ await test('Select: закрытый список скрыт, стиль пер�
     let result = await page.evaluate(async () => {
         let select = new Select({ target: '#s' }), list = document.querySelector('select-options');
         let see = () => getComputedStyle(list).visibility, out = [see()];
-        select.open(); await until(() => see() == 'visible'); out.push(see());
-        select.close(); await until(() => see() == 'hidden'); out.push(see());
+        select.open('#s'); await until(() => see() == 'visible'); out.push(see());
+        await until(() => document.querySelector('select-container').getAttribute('state') == 'open');
+        select.close('#s'); await until(() => see() == 'hidden'); out.push(see());
         document.head.insertAdjacentHTML('beforeend', '<style>select-options { visibility: visible }</style>');
         await until(() => see() == 'visible'); out.push(see());
         return out;
@@ -2585,7 +2587,7 @@ await test('App teardown: событие при уходе, календарь �
         await until(() => cal._abort);
         cal.addEventListener('teardown', () => count++);
         let signal = cal._abort.signal, out = [];
-        document.body.append(cal); await until(() => false, 30);
+        document.body.append(cal); await new Promise(r => setTimeout(r, 30));
         out.push(count, signal.aborted);
         cal.remove(); await until(() => count);
         out.push(count, signal.aborted);
