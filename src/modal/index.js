@@ -18,6 +18,8 @@ export default class Modal {
     #waiting = [];
     #result = null;
     #return_to = null;
+    // Клик по ссылке на раздел, закрывший окно: к разделу страница прокручивается после закрытия.
+    #anchor = null;
     // Куда идёт окно. Меняется синхронно, а state — только в requestAnimationFrame,
     // поэтому show() сразу после hide() видит закрытие по #target.
     #target = 'hidden';
@@ -34,18 +36,22 @@ export default class Modal {
 
     // Открытые окна в порядке открытия: Esc закрывает только верхнее.
     static #open = [];
-    static #esc_bound = false;
+    static #keys_bound = false;
 
-    static #bind_esc() {
-        if (Modal.#esc_bound) return;
-        Modal.#esc_bound = true;
+    static #bind_keys() {
+        if (Modal.#keys_bound) return;
+        Modal.#keys_bound = true;
         document.addEventListener('keydown', e => {
-            if (e.code !== 'Escape' && e.keyCode !== 27) return;
-            // Неблокирующие окна (уведомления) не перекрывают Esc окну под ними.
+            let esc = e.code === 'Escape' || e.keyCode === 27;
+            if (!esc && e.key !== 'Tab') return;
+            // Неблокирующие окна (уведомления) не перекрывают клавиши окну под ними.
             let top = Modal.#open.filter(modal => modal.params.blocking).at(-1);
-            if (top?.params.close_by_esc) top.hide(e);
+            if (!esc) top?.#trapTab(e);
+            else if (top?.params.close_by_esc) top.hide(e);
         });
     }
+
+    static #FOCUSABLE = 'a[href], area[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable]:not([contenteditable="false"])';
 
     get state() {return this.#state;}
     get params() {return this.#params;}
@@ -97,6 +103,9 @@ export default class Modal {
             close_by_esc: true,
             // После закрытия вернуть фокус элементу, который был активен до показа.
             return_focus: true,
+            // Фокус входит в окно при показе, Tab не выходит на страницу под ним.
+            // null — только у контента с aria-modal="true".
+            trap_focus: null,
             // false — окно не перекрывает страницу (уведомления): клики мимо контейнера
             // уходят на страницу, прокрутка не блокируется, Esc его пропускает.
             blocking: true,
@@ -143,11 +152,12 @@ export default class Modal {
             right: '0',
             bottom: '0',
             zIndex: this.#params.zIndex,
-            transition: `all ${this.#params.duration}s`,
+            transition: 'var(--modal-transition, all var(--modal-duration))',
             pointerEvents: 'none',
             display: 'none',
             overflow: 'hidden',
         });
+        this.modal.style.setProperty('--modal-duration', `${this.#params.duration}s`);
         
         this.modal.setAttribute('state', 'hidden');
 
@@ -170,7 +180,7 @@ export default class Modal {
                 backgroundColor: `var(--modal-overlay-color, rgba(0, 0, 0, ${this.#params.overlay_shading}))`,
                 backdropFilter: `var(--modal-overlay-filter, blur(${this.#params.overlay_blur}))`,
                 zIndex: ++this.#params.zIndex,
-                transition: 'inherit',
+                transition: 'var(--modal-overlay-transition, inherit)',
             });
 
             this.modal.append(this.overlay);
@@ -194,7 +204,7 @@ export default class Modal {
             justifyContent: loc.includes('left') ? 'flex-start' : loc.includes('right') ? 'flex-end' : 'center',
             zIndex: ++this.#params.zIndex,
             pointerEvents: this.#params.blocking ? 'all' : 'none',
-            transition: 'inherit'
+            transition: 'var(--modal-area-transition, inherit)'
         });
 
         this.modal.append(this.area);
@@ -217,7 +227,7 @@ export default class Modal {
             height: 'max-content',
             maxWidth: this.#params.fluid ? 'none' : '100vw',
             zIndex: ++this.#params.zIndex,
-            transition: 'inherit',
+            transition: 'var(--modal-container-transition, inherit)',
             pointerEvents: 'all',
             marginTop:    loc.includes('top')    ? '0' : 'auto',
             marginBottom: loc.includes('bottom') ? '0' : 'auto',
@@ -244,11 +254,14 @@ export default class Modal {
 
         this.container.append(this.content);
         own(this.content, this);
-        this.content.style.transition = 'inherit';
+        this.content.style.transition = 'var(--modal-content-transition, inherit)';
 
         // Делегирование: кнопки, появившиеся или пересозданные позже (App, innerHTML), тоже работают.
         this.content.addEventListener('click', e => {
-            if (closestInPath(e, '[action="close"]', this.content)) this.hide();
+            if (!closestInPath(e, '[action="close"]', this.content)) return;
+            // Переход по якорю случится, пока body зафиксирован, и возврат прокрутки его отменит.
+            this.#anchor = { event: e, link: closestInPath(e, 'a[href]', this.content) };
+            this.hide();
         }, { signal });
 
         let toggle = (params) => {
@@ -265,6 +278,7 @@ export default class Modal {
                 if (id !== pass) return;
                 this.#state = params.process;
                 this.modal.setAttribute('state', this.#state);
+                if (!params.hide) this.#enterFocus();
 
                 requestAnimationFrame(() => {
                     if (id !== pass) return;
@@ -321,6 +335,7 @@ export default class Modal {
                 Modal.#open = Modal.#open.filter(modal => modal !== this);
                 Modal.#open.push(this);
                 this.#target = 'shown';
+                this.#anchor = null;
                 // Прерванное закрытие не должно снять блокировку прокрутки у снова открытого окна.
                 clearTimeout(unlock_timer);
                 this.#resolvers.push(...this.#waiting.splice(0));
@@ -433,6 +448,8 @@ export default class Modal {
 
             if (default_scroll_behavior != null)
                 document.documentElement.style.scrollBehavior = default_scroll_behavior;
+
+            this.#toAnchor();
         };
 
         this.#teardown = () => {
@@ -443,8 +460,7 @@ export default class Modal {
             unlock();
         };
 
-        if (this.#params.close_by_esc)
-            Modal.#bind_esc();
+        Modal.#bind_keys();
 
         this.refresh();
 
@@ -485,6 +501,43 @@ export default class Modal {
         }
 
         this.modal.remove();
+    }
+
+    // Прокрутить к разделу, на который вела ссылка, закрывшая окно. Отменённый клик (переход
+    // ведёт роутер проекта) и ссылки на другие страницы не трогаются.
+    #toAnchor() {
+        let { event, link } = this.#anchor ?? {};
+        this.#anchor = null;
+        if (!link?.hash || event.defaultPrevented || link.target && link.target != '_self') return;
+        if (link.href.split('#')[0] != location.href.split('#')[0]) return;
+
+        let id = link.hash.slice(1);
+        try { id = decodeURIComponent(id); } catch {}
+        document.getElementById(id)?.scrollIntoView();
+    }
+
+    get #traps() {
+        return this.#params.trap_focus ?? this.content.getAttribute('aria-modal') == 'true';
+    }
+
+    // Фокус — на [autofocus], а без него на само окно: скринридер читает его название.
+    #enterFocus() {
+        if (!this.#traps || this.content.contains(document.activeElement)) return;
+
+        if (!this.content.hasAttribute('tabindex')) this.content.tabIndex = -1;
+        (this.content.querySelector('[autofocus]') ?? this.content).focus({ preventScroll: true });
+    }
+
+    #trapTab(e) {
+        if (!this.#traps || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+
+        let items = [...this.content.querySelectorAll(Modal.#FOCUSABLE)].filter(el => el.tabIndex >= 0
+            && !el.matches(':disabled') && el.getClientRects().length && getComputedStyle(el).visibility != 'hidden');
+        let active = document.activeElement, edge = e.shiftKey ? items[0] : items.at(-1);
+        if (this.content.contains(active) && active !== edge && active !== this.content) return;
+
+        e.preventDefault();
+        ((e.shiftKey ? items.at(-1) : items[0]) ?? this.content).focus();
     }
 
     // Фокус возвращается, только если он остался в окне или ушёл на body: пользователь,

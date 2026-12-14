@@ -54,14 +54,20 @@ async function open(body, modules = ['app'], url = '/', setup) {
 
 const tick = page => page.evaluate(() => new Promise(r => setTimeout(r, 30)));
 
+// Зависший тест не держит весь прогон: через минуту он падает со своим именем.
+const LIMIT = 60000;
+
 // ONLY=подстрока — прогнать только тесты с ней в имени (например, ONLY="Toggle ").
 async function test(name, fn) {
     if (process.env.ONLY && !name.includes(process.env.ONLY)) return;
+    let timer;
     try {
-        await fn();
+        await Promise.race([fn(), new Promise((_, reject) => timer = setTimeout(() => reject(new Error(`не уложился в ${LIMIT / 1000} с`)), LIMIT))]);
     } catch (e) {
         failed++;
         console.error(`FAIL: ${name}\n  ${e.stack}`);
+    } finally {
+        clearTimeout(timer);
     }
 }
 
@@ -2325,6 +2331,270 @@ await test('Loader.refresh: контейнер заново по target', async 
         return [old !== loader.target, loader.target === host.querySelector('.box'), Loader.find(loader.target) === loader, Loader.find(old) === undefined];
     });
     eq(result, [true, true, true, true], 'загрузка пойдёт в новый контейнер');
+    eq(page.errors, [], 'без ошибок');
+    await page.close();
+});
+
+// ---------------------------------------------------------------------------
+// 1.10.0: группы Toggle, клавиатура, лимиты Uploader, фокус и переходы Modal
+// ---------------------------------------------------------------------------
+
+const groupMarkup = `<div id="tabs" role="tablist">${[1, 2, 3].map(i =>
+    `<button role="tab" id="t${i}" trigger target="#p${i}" ${i == 1 ? 'state="active"' : ''}>${i}</button>`).join('')}</div>
+    ${[1, 2, 3].map(i => `<div id="p${i}" ${i == 1 ? 'state="active"' : ''}>${i}</div>`).join('')}`;
+const groupStates = () => [1, 2, 3].map(i => ['t', 'p'].map(p => document.getElementById(p + i).getAttribute('state')).join('/'));
+const ONE = i => [1, 2, 3].map(n => n == i ? 'active/active' : 'inactive/inactive');
+
+for (let group of ['radio', true]) await test(`Toggle group ${group}: клики во время анимации оставляют один активный`, async () => {
+    let page = await open(groupMarkup, ['toggle']);
+    let result = await page.evaluate(async ([group, states]) => {
+        states = eval(states);
+        let wait = ms => new Promise(r => setTimeout(r, ms));
+        window.log = [];
+        new Toggle({ group, duration: 0.15, on_activate: t => log.push('+' + t.id), on_deactivate: t => log.push('-' + t.id) });
+        let out = {};
+        t2.click(); await wait(70); t3.click(); await wait(450);
+        out.gap = states();
+        out.log = log.splice(0).sort();
+        t1.click(); t2.click(); await wait(450);
+        out.same_tick = states();
+        log.splice(0);
+        // Вернуться на вкладку, которая ещё закрывается.
+        t3.click(); await wait(70); t2.click(); await wait(450);
+        out.back = states();
+        for (let i = 0; i < 12; i++) { [t1, t2, t3][i % 3].click(); await wait(i * 3); }
+        await wait(450);
+        out.storm = states();
+        out.aria = [t1, t2, t3].map(t => t.getAttribute('aria-selected'));
+        return out;
+    }, [group, `(${groupStates})`]);
+    eq(result, { gap: ONE(3), log: ['+t3', '-t1', '-t2'], same_tick: ONE(2), back: ONE(2), storm: ONE(3), aria: ['false', 'false', 'true'] },
+        'один активный, прерванный переход не дописывает state и не зовёт on_activate');
+    await page.close();
+});
+
+await test('Toggle без прерывания: повторный клик по тому же элементу игнорируется', async () => {
+    let page = await open(groupMarkup, ['toggle']);
+    let result = await page.evaluate(async () => {
+        let wait = ms => new Promise(r => setTimeout(r, ms));
+        new Toggle({ group: true, duration: 0.15 });
+        t2.click(); t2.click(); await wait(70); t2.click(); await wait(400);
+        let opened = t2.getAttribute('state');
+        t2.click(); await wait(70); t2.click(); await wait(400);
+        return [opened, t2.getAttribute('state')];
+    });
+    eq(result, ['active', 'inactive'], 'двойной клик открывает и закрывает один раз');
+    await page.close();
+});
+
+await test('Toggle: destroy() в середине перехода не меняет state', async () => {
+    let page = await open(groupMarkup, ['toggle']);
+    let result = await page.evaluate(async () => {
+        let toggle = new Toggle({ group: 'radio', duration: 0.05 });
+        t2.click(); toggle.destroy();
+        await new Promise(r => setTimeout(r, 250));
+        return [t1, t2].map(t => t.getAttribute('state'));
+    });
+    eq(result, ['active', 'inactive'], 'кадры из очереди отменены');
+    await page.close();
+});
+
+await test('Toggle: триггер, который сам себе цель, переключается дальше', async () => {
+    let page = await open(`<button id="b" trigger target="#b">x</button>`, ['toggle']);
+    let result = await page.evaluate(async () => {
+        let wait = () => new Promise(r => setTimeout(r, 200)), out = [];
+        new Toggle({});
+        for (let i = 0; i < 3; i++) { b.click(); await wait(); out.push(b.getAttribute('state')); }
+        return out;
+    });
+    eq(result, ['active', 'inactive', 'active'], 'переход цели не держит триггер');
+    await page.close();
+});
+
+await test('Toggle keyboard: стрелки, Home, End и один Tab-стоп', async () => {
+    let page = await open(groupMarkup, ['toggle']);
+    await page.evaluate(() => { t2.disabled = true; new Toggle({ group: 'radio', keyboard: true }); });
+    let now = () => page.evaluate(() => [document.activeElement.id, [t1, t2, t3].map(t => t.tabIndex), [t1, t2, t3].findIndex(t => t.getAttribute('aria-selected') == 'true') + 1]);
+    eq(await page.evaluate(() => [t1, t2, t3].map(t => t.tabIndex)), [0, -1, -1], 'в обходе только активный');
+    await page.focus('#t1');
+    await page.keyboard.press('ArrowRight');
+    eq(await now(), ['t3', [-1, -1, 0], 3], 'недоступная вкладка пропущена');
+    await page.keyboard.press('ArrowRight');
+    eq(await now(), ['t1', [0, -1, -1], 1], 'по кругу');
+    await page.keyboard.press('End');
+    eq(await now(), ['t3', [-1, -1, 0], 3], 'End');
+    await page.keyboard.press('Home');
+    eq(await now(), ['t1', [0, -1, -1], 1], 'Home');
+    await page.close();
+});
+
+await test('Uploader: лимиты считают файлы одной пачки, alert один', async () => {
+    let page = await open(uploaderMarkup, ['uploader']);
+    let dialogs = [];
+    page.on('dialog', d => { dialogs.push(d.message()); d.dismiss(); });
+    await page.evaluate(() => {
+        window.codes = [];
+        document.addEventListener('uploader:error', e => codes.push(e.detail.error.code));
+        new Uploader({ target: '#up', input_name: 'FILES', limits: { files: 3, total_size: 25 }, entry: '<div file-item><span filename></span></div>' });
+    });
+    let choose = async sizes => {
+        let [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('[add-button]')]);
+        await chooser.setFiles(sizes.map((size, i) => ({ name: i + '.txt', mimeType: 'text/plain', buffer: Buffer.alloc(size) })));
+        await page.waitForTimeout(200);
+        return page.evaluate(() => [document.querySelectorAll('[file-item]').length, codes.splice(0)]);
+    };
+    eq(await choose([1, 1, 1, 1, 1]), [3, [0, 0]], 'files: 3 из пяти');
+    eq(dialogs, ['Максимум файлов: 3'], 'одно сообщение на пачку');
+    await page.evaluate(() => document.querySelector('#up').clear());
+    eq(await choose([10, 10, 10]), [2, [2]], 'total_size');
+    await page.close();
+});
+
+await test('Uploader: accept из limits.mimes', async () => {
+    let page = await open(['a', 'b', 'c', 'd', 'e'].map(id => `<div id="${id}"><div files-list></div></div>`).join(''), ['uploader']);
+    let result = await page.evaluate(() => {
+        let make = (id, mimes, accept) => {
+            new Uploader({ target: '#' + id, input_name: 'F', limits: { mimes }, entry: '<div file-item></div>', ...(accept === undefined ? {} : { accept }) });
+            return document.querySelector(`#${id} input[type=file]`).accept;
+        };
+        return [
+            make('a', ['image/*', 'application/pdf', 'image/svg+xml', 'application/vnd.ms-excel']),
+            make('b', ['image/.+', 'application/pdf']),
+            make('c', []),
+            make('d', ['image/*'], '.png'),
+            make('e', ['image/*'], false),
+        ];
+    });
+    eq(result, ['image/*,application/pdf,image/svg+xml,application/vnd.ms-excel', '', '', '.png', ''], 'регулярка отключает accept, параметр главнее');
+    await page.close();
+});
+
+await test('Uploader: image/svg+xml в mimes проходит', async () => {
+    let page = await open(uploaderMarkup, ['uploader']);
+    await page.evaluate(() => new Uploader({ target: '#up', input_name: 'F', limits: { mimes: ['image/svg+xml'] }, entry: '<div file-item></div>' }));
+    let [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('[add-button]')]);
+    await chooser.setFiles({ name: 'a.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') });
+    await tick(page);
+    eq(await page.$$eval('[file-item]', n => n.length), 1, 'файл добавлен');
+    await page.close();
+});
+
+await test('Mask: шаблон без слотов предупреждает', async () => {
+    let page = await open(`<input id="a" mask="+421 ### ###"><input id="b" mask="+421 000 000">`, ['mask']);
+    await page.evaluate(() => new Mask());
+    eq([page.errors.length, page.errors[0]?.includes('+421 ### ###')], [1, true], 'одно предупреждение, с самим шаблоном');
+    await page.close();
+});
+
+await test('Validator mask: неполная маска невалидна, пустое поле — нет', async () => {
+    let page = await open(`<input id="d">`, ['mask', 'validator']);
+    let result = await page.evaluate(() => {
+        new Mask({ target: '#d', mask: '00-00', validation_message: 'Допишите' });
+        new Validator({ target: '#d', mask: true });
+        return ['', '12', '1234'].map(v => { d.set(v); d.check(); return [d.validationMessage, d.getAttribute('state')]; });
+    });
+    eq(result, [['', 'valid'], ['Допишите', 'invalid'], ['', 'valid']], 'текст берётся у маски');
+    await page.close();
+});
+
+await test('Modal trap_focus: фокус входит, Tab ходит по кругу, закрытие возвращает', async () => {
+    let page = await open(`<button id="out">o</button><div id="m" aria-modal="true" role="dialog"><button id="x">1</button><button disabled>-</button><input id="y"></div><button id="after">a</button>`, ['modal']);
+    let id = () => page.evaluate(() => document.activeElement.id);
+    await page.evaluate(async () => { window.m1 = new Modal({ content: '#m', duration: 0.05 }); out.focus(); m1.show(); await until(() => m1.state == 'shown'); });
+    let seen = [await id()];
+    for (let key of ['Tab', 'Tab', 'Tab', 'Shift+Tab']) { await page.keyboard.press(key); seen.push(await id()); }
+    eq(seen, ['m', 'x', 'y', 'x', 'y'], 'окно, затем круг по доступным');
+    await page.evaluate(async () => { m1.hide(); await until(() => m1.state == 'hidden'); });
+    eq(await id(), 'out', 'фокус вернулся');
+    await page.close();
+});
+
+await test('Modal trap_focus: без aria-modal фокус не трогается', async () => {
+    let page = await open(`<button id="out">o</button><div id="m"><button id="x">1</button></div>`, ['modal']);
+    let id = await page.evaluate(async () => { let m = new Modal({ content: '#m' }); out.focus(); m.show(); await until(() => m.state == 'shown'); return document.activeElement.id; });
+    eq(id, 'out', 'прежнее поведение');
+    await page.close();
+});
+
+await test('Modal: ссылка на раздел закрывает окно и прокручивает к разделу', async () => {
+    let page = await open(`<div style="height:3000px">top</div><h2 id="sec">s</h2><div style="height:3000px"></div>
+        <div id="m"><a id="go" href="#sec" action="close">go</a><button id="no" action="close">x</button></div>`, ['modal']);
+    let run = id => page.evaluate(async id => {
+        scrollTo(0, 100);
+        let m = window.m1 ??= new Modal({ content: '#m', duration: 0.05 });
+        m.show(); await until(() => m.state == 'shown');
+        document.getElementById(id).click(); await until(() => m.state == 'hidden');
+        await new Promise(r => setTimeout(r, 50));
+        return [Math.round(scrollY), Math.abs(sec.getBoundingClientRect().top) < 2];
+    }, id);
+    eq((await run('go'))[1], true, 'страница у раздела');
+    eq(await run('no'), [100, false], 'обычное закрытие возвращает прокрутку');
+    await page.close();
+});
+
+await test('Modal: transition слоёв задаётся CSS-переменными', async () => {
+    let page = await open(`<style>.mine { --modal-container-transition: translate .2s linear; } modal:has(.slow) { --modal-transition: opacity var(--modal-duration) linear; }</style>
+        <div id="a">a</div><div id="b" class="slow">b</div>`, ['modal']);
+    let result = await page.evaluate(() => {
+        let a = new Modal({ content: '#a', duration: 0.3 }), b = new Modal({ content: '#b', duration: 0.3 });
+        a.container.classList.add('mine');
+        let css = el => { let s = getComputedStyle(el); return [s.transitionProperty, s.transitionDuration, s.transitionTimingFunction]; };
+        return [css(a.modal), css(a.area), css(a.container), css(b.modal), css(b.content)];
+    });
+    eq(result, [['all', '0.3s', 'ease'], ['all', '0.3s', 'ease'], ['translate', '0.2s', 'linear'], ['opacity', '0.3s', 'linear'], ['opacity', '0.3s', 'linear']], 'без переменных — как раньше');
+    await page.close();
+});
+
+await test('Select: закрытый список скрыт, стиль перекрывается проектом', async () => {
+    let page = await open(`<select id="s"><option>a</option><option>b</option></select>`, ['select']);
+    let result = await page.evaluate(async () => {
+        let select = new Select({ target: '#s' }), list = document.querySelector('select-options');
+        let see = () => getComputedStyle(list).visibility, out = [see()];
+        select.open(); await until(() => see() == 'visible'); out.push(see());
+        select.close(); await until(() => see() == 'hidden'); out.push(see());
+        document.head.insertAdjacentHTML('beforeend', '<style>select-options { visibility: visible }</style>');
+        await until(() => see() == 'visible'); out.push(see());
+        return out;
+    });
+    eq(result, ['hidden', 'visible', 'hidden', 'visible'], 'видимость по state');
+    await page.close();
+});
+
+await test('Route: state в navigate() и источник перехода', async () => {
+    let page = await open('', ['route']);
+    let result = await page.evaluate(async () => {
+        let log = [];
+        document.addEventListener('route', e => log.push([e.detail.source, e.detail.path, history.state]));
+        let route = new Route({ mode: 'history' });
+        route.get('*', () => log.at(-1).push(route.source));
+        await until(() => log.length == 1);
+        route.navigate('/a', { state: { at: 1 } });
+        route.navigate('/b');
+        history.back(); await until(() => log.length == 4);
+        return log;
+    });
+    eq(result, [['init', '/', null, 'init'], ['navigate', '/a', { at: 1 }, 'navigate'], ['navigate', '/b', null, 'navigate'], ['popstate', '/a', { at: 1 }, 'popstate']], 'state записан до обработчиков');
+    await page.close();
+});
+
+await test('App teardown: событие при уходе, календарь отпускает document и оживает', async () => {
+    let page = await open(`<form id="f"><st-app app="datepicker" id="c" :name="d" :input-id="i"></st-app></form>`, ['app', 'app/datepicker']);
+    let result = await page.evaluate(async () => {
+        App.create(globalThis.datepicker ?? Datepicker);
+        let cal = document.querySelector('#c'), count = 0;
+        await until(() => cal._abort);
+        cal.addEventListener('teardown', () => count++);
+        let signal = cal._abort.signal, out = [];
+        document.body.append(cal); await until(() => false, 30);
+        out.push(count, signal.aborted);
+        cal.remove(); await until(() => count);
+        out.push(count, signal.aborted);
+        f.append(cal); await until(() => cal._abort.signal !== signal);
+        cal.value = '2026-12-14'; await until(() => cal.querySelector('#i').value);
+        out.push(cal.querySelector('#i').value, cal._abort.signal.aborted);
+        return out;
+    });
+    eq(result, [0, false, 1, true, '14.12.2026', false], 'перенос не считается уходом');
     eq(page.errors, [], 'без ошибок');
     await page.close();
 });

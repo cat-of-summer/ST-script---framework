@@ -44,6 +44,13 @@ export default class Uploader {
         return this;
     }
 
+    // Список для accept из limits.mimes. Условие-регулярку диалог выбора не поймёт, а неполный
+    // список спрятал бы подходящие файлы — тогда accept не ставится.
+    static #accept(mimes) {
+        let plain = mimes.every(mime => /^[a-z]+\/(\*|[a-z0-9]([a-z0-9.+-]*[a-z0-9])?)$/i.test(mime));
+        return plain ? mimes.join(',') : '';
+    }
+
     static formatSize(size) {
         const units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
 
@@ -63,6 +70,8 @@ export default class Uploader {
             input_name: null,
             entry: '*[file-item]',
             delete_name: null,
+            // Фильтр диалога выбора: null — из limits.mimes, строка — свой accept, false — без него.
+            accept: null,
 
             before_init: () => {},
             on_init: () => {},
@@ -117,14 +126,17 @@ export default class Uploader {
 
             // Ошибку получает handle_exception; без него — слушатели uploader:error, а если
             // никто не вызвал preventDefault() — alert.
-            const handleException = (file, message, code = null) => {
+            // shown — сообщения, уже показанные alert-ом для этой пачки файлов.
+            const handleException = (file, message, code, shown) => {
                 let error = Object.assign(new Error(message), { file, code });
                 let unhandled = emit('error', { error }, true);
 
                 if (params.handle_exception)
                     return target.handle_exception(error);
-                else if (unhandled)
+                else if (unhandled && !shown.has(message)) {
+                    shown.add(message);
                     alert(message);
+                }
 
                 return false;
             }
@@ -250,21 +262,25 @@ export default class Uploader {
                 return entry;
             }
 
-            const checkFile = (file) => {
-                if (params.limits.files > 0 && target.files.size >= params.limits.files)
-                    return handleException(file, `Максимум файлов: ${params.limits.files}`, 0);
+            // batch — принятое из этой же пачки: в target.files и total_size оно ещё не попало.
+            const checkFile = (file, batch) => {
+                if (params.limits.files > 0 && target.files.size + batch.count >= params.limits.files)
+                    return handleException(file, `Максимум файлов: ${params.limits.files}`, 0, batch.shown);
 
                 if (params.limits.file_size > 0 && file.size > params.limits.file_size)
-                    return handleException(file, `Файл "${file.name}" слишком большой! Максимум ${Uploader.formatSize(params.limits.file_size)}.`, 1);
+                    return handleException(file, `Файл "${file.name}" слишком большой! Максимум ${Uploader.formatSize(params.limits.file_size)}.`, 1, batch.shown);
 
-                if (params.limits.total_size > 0 && target.total_size + file.size > params.limits.total_size)
-                    return handleException(file, `Превышен общий лимит! Максимальная сумма всех файлов ${Uploader.formatSize(params.limits.total_size)}.`, 2);
+                if (params.limits.total_size > 0 && target.total_size + batch.size + file.size > params.limits.total_size)
+                    return handleException(file, `Превышен общий лимит! Максимальная сумма всех файлов ${Uploader.formatSize(params.limits.total_size)}.`, 2, batch.shown);
 
                 if (params.limits.mimes.length > 0) {
                     let type = file.type.trim();
                     let base_type = type.split(';')[0].trim().toLowerCase();
 
                     for (let condition of params.limits.mimes) {
+                        // Точное совпадение раньше регулярки: 'image/svg+xml' как выражение себе не равно.
+                        if (base_type === condition.toLowerCase()) return true;
+
                         if (condition.endsWith('/*') && !/[\\^$.*+?()[\]{}|]/.test(condition.slice(0, -2))) {
                             if (base_type.startsWith(condition.slice(0, -1).toLowerCase())) return true;
 
@@ -277,14 +293,10 @@ export default class Uploader {
 
                                 if (re.test(type) || re.test(base_type)) return true;
                             } catch (e) {}
-
-                            continue;
                         }
-
-                        if (base_type === condition.toLowerCase()) return true;
                     }
 
-                    return handleException(file, `Файл "${file.name}" имеет недопустимый тип: ${base_type}.`, 3);
+                    return handleException(file, `Файл "${file.name}" имеет недопустимый тип${base_type && `: ${base_type}`}.`, 3, batch.shown);
                 }
 
                 return true;
@@ -295,7 +307,13 @@ export default class Uploader {
 
                 target.before_files_add(file_array);
 
-                file_array = file_array.filter(checkFile);
+                let batch = { count: 0, size: 0, shown: new Set() };
+                file_array = file_array.filter(file => {
+                    if (!checkFile(file, batch)) return false;
+                    batch.count++;
+                    batch.size += file.size;
+                    return true;
+                });
 
                 if (file_array.length > 0) {
                     let fragment = document.createDocumentFragment();
@@ -359,6 +377,7 @@ export default class Uploader {
 
             let picker = createFileInput();
             picker.removeAttribute('name');
+            picker.accept = params.accept === false ? '' : params.accept ?? Uploader.#accept(params.limits.mimes);
 
             picker.addEventListener('change', () => {
                 handleFiles(picker.files);

@@ -8,8 +8,13 @@ export default class Toggle {
 
     #params = {};
     #methods = {};
-    #timers = new WeakMap();
+    // Элемент → его последний переход: кадры и таймер прерванного перехода видят, что устарели.
+    // Отдельно для триггеров и целей: один элемент может быть и тем и другим.
+    #passes = { trigger: new WeakMap(), target: new WeakMap() };
     #pending = new Set();
+    // Куда идёт триггер, пока переход не закончен. Меняется синхронно, а state — только в
+    // requestAnimationFrame, поэтому второй клик в том же кадре видит первый.
+    #goals = new WeakMap();
     #anchors = new Map();
     #triggers = [];
     // Слушатели каждого триггера: refresh() снимает ушедший из DOM, не трогая остальных.
@@ -50,6 +55,7 @@ export default class Toggle {
             group: false,
             indicator: null,
             reveal: false,
+            keyboard: false,
 
             before_activate:    () => {},
             on_activate:        () => {},
@@ -83,6 +89,7 @@ export default class Toggle {
 
         for (let trigger of elements(this.#params.trigger))
             this.#bind(trigger);
+        this.#rove();
 
         let indicator = this.#params.indicator;
         this.#indicator = element(typeof indicator == 'function' ? indicator(this) : indicator) ?? null;
@@ -137,6 +144,9 @@ export default class Toggle {
         } else
             trigger.addEventListener(this.#params.action, () => this.toggle(trigger), { signal });
 
+        if (this.#params.keyboard)
+            trigger.addEventListener('keydown', e => this.#key(trigger, e), { signal });
+
         this.#resize?.observe(trigger);
     }
 
@@ -162,10 +172,11 @@ export default class Toggle {
 
         // Вкладки отрисовались после создания Toggle: таб из ссылки выбирается сейчас.
         let linked = this.#params.anchor && this.#anchors.get(location.hash.slice(1));
-        if (linked && !active(linked)) this.#act(linked, true, true);
+        if (linked && !this.#on(linked)) this.#act(linked, true, true);
 
         if (!this.#current?.isConnected)
-            this.#current = this.#triggers.filter(active).at(-1) ?? null;
+            this.#current = this.#triggers.filter(t => this.#on(t)).at(-1) ?? null;
+        this.#rove();
         this.#indicate(true);
         return this;
     }
@@ -180,6 +191,9 @@ export default class Toggle {
         this.#resize = this.#deferred = this.#indicator = this.#current = null;
         this.#pending.forEach(clearTimeout);
         this.#pending.clear();
+        // Кадр, уже стоящий в очереди, тоже не должен менять state.
+        this.#passes = { trigger: new WeakMap(), target: new WeakMap() };
+        this.#goals = new WeakMap();
         this.#triggers.forEach(trigger => disown(trigger, this, ['toggle', 'activate', 'deactivate']));
         this.#triggers = [];
         this.#anchors.clear();
@@ -208,10 +222,45 @@ export default class Toggle {
     }
 
     // role="tab" — aria-selected; aria-expanded, заданный в разметке (аккордеон), — тоже.
-    // tabindex не трогается: без навигации стрелками неактивные вкладки ушли бы из Tab-обхода.
+    // tabindex здесь не трогается: без навигации стрелками (keyboard) неактивные вкладки ушли бы
+    // из Tab-обхода.
     #aria(trigger, on) {
         if (trigger.getAttribute('role') == 'tab') trigger.setAttribute('aria-selected', on);
         if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', on);
+    }
+
+    // Состояние с учётом незаконченного перехода, у которого state ещё не записан.
+    #phase(trigger) { return this.#goals.get(trigger) ?? trigger.getAttribute('state') ?? 'inactive'; }
+    #on(trigger) { return ['active', 'activating'].includes(this.#phase(trigger)); }
+
+    // keyboard: в Tab-обходе один триггер — активный, а без активного первый доступный.
+    #rove() {
+        if (!this.#params.keyboard) return;
+        let stop = this.#triggers.filter(t => this.#on(t)).at(-1) ?? this.#triggers.find(Toggle.#enabled) ?? this.#triggers[0];
+        this.#triggers.forEach(t => t.tabIndex = t === stop ? 0 : -1);
+    }
+
+    static #enabled(trigger) {
+        return !trigger.disabled && trigger.getAttribute('aria-disabled') != 'true';
+    }
+
+    // Стрелки ходят по кругу, Home и End — к краям, фокус сразу включает триггер. Вертикальная
+    // лента (aria-orientation="vertical" на tablist) — ↑/↓, горизонтальная — ←/→ с учётом RTL.
+    #key(trigger, e) {
+        if (e.defaultPrevented || e.target !== trigger || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+
+        let list = this.#triggers.filter(t => t === trigger || Toggle.#enabled(t) && t.getClientRects().length),
+            at = list.indexOf(trigger),
+            vertical = trigger.closest('[aria-orientation]')?.getAttribute('aria-orientation') == 'vertical',
+            [back, forth] = vertical ? ['ArrowUp', 'ArrowDown']
+                : getComputedStyle(trigger).direction == 'rtl' ? ['ArrowRight', 'ArrowLeft'] : ['ArrowLeft', 'ArrowRight'],
+            to = { [back]: at - 1, [forth]: at + 1, Home: 0, End: list.length - 1 }[e.key];
+        if (to === undefined) return;
+
+        e.preventDefault();
+        let next = list[(to + list.length) % list.length];
+        next.focus();
+        this.#act(next, true, this.#revealing);
     }
 
     // history.state сохраняется: его держат роутеры SPA (vue-router хранит в нём позицию
@@ -245,20 +294,28 @@ export default class Toggle {
         }
     }
 
-    #transition(els, process, final, before, after) {
-        els.forEach(el => (before(el), clearTimeout(this.#timers.get(el))));
+    #transition(role, els, process, final, before, after) {
+        let pass = {}, live = el => this.#passes[role].get(el) === pass;
+
+        els.forEach(el => this.#passes[role].set(el, pass));
+        els.forEach(before);
 
         requestAnimationFrame(() => {
-            els.forEach(el => el.setAttribute('state', process));
+            els.filter(live).forEach(el => el.setAttribute('state', process));
 
             requestAnimationFrame(() => {
+                if (!els.some(live)) return;
+
                 let timer = setTimeout(() => {
                     this.#pending.delete(timer);
-                    els.forEach(el => (el.setAttribute('state', final), after(el)));
+                    els.forEach(el => {
+                        if (!live(el)) return;
+                        this.#passes[role].delete(el);
+                        el.setAttribute('state', final);
+                        after(el);
+                    });
                 }, this.#params.duration * 1000);
                 this.#pending.add(timer);
-
-                els.forEach(el => this.#timers.set(el, timer));
             });
         });
     }
@@ -362,8 +419,13 @@ export default class Toggle {
         [...this.#triggers, this.#indicator?.parentElement].forEach(el => el && this.#resize.observe(el));
     }
 
-    #act(trigger, on, reveal = false) {
-        let state = trigger.getAttribute('state') ?? 'inactive', ai = this.#params.allow_interrupt;
+    // force — сосед по группе уступает место: взаимоисключение важнее allow_interrupt.
+    #act(trigger, on, reveal = false, force = false) {
+        let state = this.#phase(trigger), others = this.#params.group
+            ? this.#triggers.filter(t => t !== trigger && this.#on(t)) : [];
+
+        // Вернуться на вкладку, которую только что сменили другой, можно и во время её закрытия.
+        let ai = this.#params.allow_interrupt || force || on && others.length > 0;
 
         if (!(on ? state == 'inactive' || ai && state == 'deactivating'
                  : state == 'active'   || ai && state == 'activating')) return;
@@ -373,19 +435,19 @@ export default class Toggle {
             final   = on ? 'active'     : 'inactive',
             targets = this.#targets(trigger);
 
+        this.#goals.set(trigger, process);
+
         // Индикатор переезжает сразу, вместе с activating. Выключили тот, за кем он шёл, —
         // к оставшемуся активному или гаснет (state="inactive").
         let moved = on || trigger === this.#current;
         if (on) this.#current = trigger;
         else if (moved)
-            this.#current = this.#triggers.filter(t => t !== trigger && active(t)).at(-1) ?? null;
+            this.#current = this.#triggers.filter(t => t !== trigger && this.#on(t)).at(-1) ?? null;
 
         this.#aria(trigger, on);
 
-        if (on && this.#params.group)
-            this.#triggers
-                .filter(t => t !== trigger && active(t))
-                .forEach(t => this.#act(t, false));
+        if (on) others.forEach(t => this.#act(t, false, false, true));
+        this.#rove();
 
         if (moved) this.#indicate();
         if (on && reveal) this.#reveal(trigger);
@@ -396,10 +458,11 @@ export default class Toggle {
             else if (location.hash.slice(1) === id) { this.#clearHash(); this.#last = null; }
         }
 
-        this.#transition([trigger], process, final,
-            el => this[`before_${verb}`](el, targets), el => this[`on_${verb}`](el, targets));
+        this.#transition('trigger', [trigger], process, final,
+            el => this[`before_${verb}`](el, targets),
+            el => (this.#goals.delete(el), this[`on_${verb}`](el, targets)));
 
-        this.#transition(targets, process, final,
+        this.#transition('target', targets, process, final,
             el => this[`before_${verb}d`](el, trigger), el => this[`on_${verb}d`](el, trigger));
     }
 
@@ -409,7 +472,7 @@ export default class Toggle {
 
     toggle(el) {
         elements(el).forEach(t => {
-            let on = !active(t);
+            let on = !this.#on(t);
             if (on || this.#params.group != 'radio') this.#act(t, on, this.#revealing);
         });
     }

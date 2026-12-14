@@ -126,9 +126,7 @@ export default {
                 }
             }, { signal });
 
-            // Слушатель на document снимается сам, когда календарь пропал из DOM.
             document.addEventListener('click', e => {
-                if (!self.isConnected) return self._abort.abort();
                 if (self.is_open && !e.composedPath().includes(self)) self.close();
             }, { signal });
 
@@ -145,6 +143,14 @@ export default {
             });
 
             self._load(self.value);
+        },
+
+        // Календарь ушёл из DOM: отпустить document и форму. Вернётся — rendered поднимет всё заново.
+        teardown: function() {
+            this._abort?.abort();
+            this._mask?.destroy();
+            // Наблюдатель снят вместе с остальными привязками App.
+            this._watching = null;
         }
     },
 

@@ -104,6 +104,12 @@ function is_fixed(nodes) {
         || node.type == 'repeat' && node.min == node.max && is_fixed(node.children));
 }
 
+// Есть ли куда вводить. Шаблон из одних литералов ('+421 ### ###') не принимает ни символа
+export function has_slots(nodes) {
+    return nodes.some(node => node.type == 'slot' || node.type == 'transform'
+        || !!node.children && has_slots(node.children));
+}
+
 function group_names(nodes, names = new Set()) {
     for (let node of nodes) {
         if (node.group != null) names.add(node.group);
@@ -138,6 +144,7 @@ export function build(mask, base = {}) {
 
         return {
             nodes,
+            pattern: m.pattern ?? null,
             names: [...group_names(nodes)],
             fills: Object.fromEntries(Object.entries(groups)
                 .filter(([, g]) => g?.filler != null).map(([name, g]) => [name, g.filler])),

@@ -31,6 +31,8 @@ export default class Validator {
             property: null,
             attribute: null,
             message: 'Некорректное значение',
+            // true — неполная маска (Mask на том же поле) делает значение невалидным.
+            mask: false,
 
             native: true,
             check_on_init: false,
@@ -160,12 +162,19 @@ export default class Validator {
     }
 
     #test(el) {
-        let { test, property, attribute } = this.#params;
+        let { test, property, attribute, mask } = this.#params;
 
         // Встроенные ограничения (required, type, pattern…) проверяются первыми.
         if (this.#native(el)) {
             el.setCustomValidity('');
             if (!el.validity.valid) return { valid: false, message: el.validationMessage };
+        }
+
+        // state() публикует на поле Mask. Пустое поле — забота required.
+        if (mask && typeof el.state == 'function') {
+            let state = el.state();
+            if (state && !state.empty && state.complete === false)
+                return { valid: false, message: state.message || 'Заполните поле полностью' };
         }
 
         if (attribute && !el.hasAttribute(attribute)) return this.#fail(el);

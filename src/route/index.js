@@ -12,6 +12,10 @@ export default class Route {
     params = {};
     query = {};
 
+    // Откуда пришёл текущий разбор: 'init' — загрузка, 'navigate' — navigate() или клик по ссылке,
+    // 'popstate' — кнопки браузера (в hash-режиме — любая смена хеша не через Route).
+    #source = 'init';
+
     #path = '';
     #url = '';
 
@@ -61,7 +65,7 @@ export default class Route {
             queueMicrotask(() => this.#dispatch());
 
         if (this.#spa()) {
-            window.addEventListener(this.#params.mode === 'hash' ? 'hashchange' : 'popstate', () => this.#dispatch());
+            window.addEventListener(this.#params.mode === 'hash' ? 'hashchange' : 'popstate', () => this.#dispatch('popstate'));
 
             if (this.#params.intercept_links)
                 document.addEventListener('click', e => this.#intercept(e));
@@ -74,7 +78,9 @@ export default class Route {
         return this.#params.mode === 'history' || this.#params.mode === 'hash';
     }
 
-    navigate(url, { replace = false } = {}) {
+    // state — запись в history.state. Ставится вместе с адресом, до обработчиков. Не задан — null,
+    // а в hash-режиме остаётся прежний.
+    navigate(url, { replace = false, state } = {}) {
         if (!this.#spa()) {
             location[replace ? 'replace' : 'assign'](url);
             return;
@@ -82,15 +88,15 @@ export default class Route {
 
         if (this.#params.mode === 'hash') {
             let hash = '#' + String(url).replace(/^#/, '');
-            if (hash === location.hash) return this.#dispatch();
-            if (replace)
-                history.replaceState(history.state, '', hash);
-            else
-                history.pushState(history.state, '', hash);
+            if (hash === location.hash) {
+                if (state !== undefined) history.replaceState(state, '', hash);
+                return this.#dispatch('navigate');
+            }
+            history[replace ? 'replaceState' : 'pushState'](state === undefined ? history.state : state, '', hash);
         } else
-            history[replace ? 'replaceState' : 'pushState'](null, '', url);
+            history[replace ? 'replaceState' : 'pushState'](state ?? null, '', url);
 
-        this.#dispatch();
+        this.#dispatch('navigate');
     }
 
     #intercept(e) {
@@ -226,9 +232,10 @@ export default class Route {
         document.dispatchEvent(new CustomEvent(name, { detail }));
     }
 
-    #dispatch() {
+    #dispatch(source = 'init') {
         if (this.#dispatched && !this.#spa()) return;
         this.#dispatched = true;
+        this.#source = source;
 
         let { path, search } = this.#read();
 
@@ -239,7 +246,7 @@ export default class Route {
 
         let matched = false;
 
-        this.#emit(this.#signal(), { name: this.#params.name, path: this.#path, query: this.query, url: this.#url });
+        this.#emit(this.#signal(), { name: this.#params.name, path: this.#path, query: this.query, url: this.#url, source });
 
         for (let route of this.#routes) {
             let m = route.regex.exec(this.#path);
@@ -266,6 +273,7 @@ export default class Route {
                 query: this.query,
                 path: this.#path,
                 url: this.#url,
+                source,
             };
 
             if (route.alias) this.#emit(this.#matchEvent(route.alias), detail);
@@ -276,7 +284,7 @@ export default class Route {
 
         if (!matched) {
             this.not_found(this.#path);
-            this.#emit(this.#matchEvent('404'), { name: this.#params.name, path: this.#path, query: this.query, url: this.#url });
+            this.#emit(this.#matchEvent('404'), { name: this.#params.name, path: this.#path, query: this.query, url: this.#url, source });
         }
     }
 
@@ -285,6 +293,8 @@ export default class Route {
     get path() { return this.#path; }
 
     get url() { return this.#url; }
+
+    get source() { return this.#source; }
 
     static #decode(v) {
         if (v == null) return v;

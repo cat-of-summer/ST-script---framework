@@ -1430,6 +1430,8 @@ export default class App extends HTMLElement {
 
     #teardown() {
         this.#tornDown = true;
+        // До снятия привязок: компонент отпускает то, что держит вне себя (document, window).
+        if (this.#rendered) this.dispatchEvent('teardown');
         if (this.#attrObserver) {
             this.#attrObserver.disconnect();
             this.#attrObserver = null;

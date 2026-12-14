@@ -1,5 +1,5 @@
 import { disown, element, elements, expose, find, linked, own, rescannable } from '../_traits/hasInstanceSymbol.js';
-import { build, run, run_all, render, caret_for, cap, prepare } from './_engine.js';
+import { build, run, run_all, render, caret_for, cap, prepare, has_slots } from './_engine.js';
 import { spans, type_ahead, settle, step, in_range } from './_groups.js';
 
 const CALLBACKS = ['before_init', 'on_init', 'before_char', 'before_slot', 'before_input',
@@ -87,7 +87,7 @@ export default class Mask {
         if (this.#params.numeral != null)
             this.#defs = build({ numeral: this.#params.numeral }, this.#base());
         else if (this.#params.mask != null)
-            this.#defs = build(this.#params.mask, this.#base());
+            this.#defs = this.#build(this.#params.mask);
 
         for (let input of elements(this.#params.target))
             this.#bind(input);
@@ -101,7 +101,10 @@ export default class Mask {
 
     state(target = this.#only()) {
         let input = element(target), st = this.#states.get(input);
-        return st?.result ? this.#state_of(input, st) : null;
+        if (!st?.result) return null;
+
+        let state = this.#state_of(input, st);
+        return { ...state, message: state.empty || state.complete ? '' : this.#validation_message(input, st) };
     }
 
     set(target, value) {
@@ -161,7 +164,7 @@ export default class Mask {
     }
 
     set_mask(mask, target = null) {
-        let defs = build(mask, this.#base());
+        let defs = this.#build(mask);
         if (!target) this.#defs = defs;
 
         for (let input of (target ? elements(target) : this.#inputs)) {
@@ -190,6 +193,14 @@ export default class Mask {
             before_char: this.before_char,
             before_slot: this.before_slot
         };
+    }
+
+    #build(mask) {
+        let defs = build(mask, this.#base());
+        for (let { nodes, pattern } of defs)
+            if (pattern && !has_slots(nodes))
+                console.warn(`Mask: в шаблоне "${pattern}" нет ни одного слота, ввод невозможен. Цифра - 0, буква - a, любой символ - *`);
+        return defs;
     }
 
     #default_for(coerced) {
@@ -229,7 +240,7 @@ export default class Mask {
 
         let attr = input.getAttribute('mask');
         let defs = this.#defs
-            ?? (attr ? build(Mask.#from_attr(attr), this.#base()) : this.#default_for(coerced));
+            ?? (attr ? this.#build(Mask.#from_attr(attr)) : this.#default_for(coerced));
         if (!defs) {
             console.warn('Mask: для поля не задана маска (ни в params.mask, ни в атрибуте mask)', input);
             return;

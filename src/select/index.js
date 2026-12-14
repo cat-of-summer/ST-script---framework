@@ -14,6 +14,21 @@ export default class Select {
 
     static find = find;
 
+    // Закрытый список не виден и не ловит клики. Вставляется один раз первым элементом <head>,
+    // :where() держит специфичность на уровне тега: любое правило проекта его перекрывает.
+    // Отключение - <meta name="st-select-styles" content="off"> до скрипта.
+    static #styles() {
+        if (typeof document === 'undefined' || document.querySelector('style[data-st-select]')
+            || document.querySelector('meta[name="st-select-styles"][content="off"]')) return;
+        let style = document.createElement('style');
+        style.setAttribute('data-st-select', '');
+        style.textContent = 'select-options { z-index: 10; }'
+            + ':where(select-container[state="closed"]) select-options { visibility: hidden; opacity: 0; pointer-events: none; }';
+        (document.head ?? document.documentElement).prepend(style);
+    }
+
+    static { Select.#styles(); }
+
     get params() {return this.#params;}
 
     get value() {
