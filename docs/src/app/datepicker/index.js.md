@@ -72,7 +72,12 @@ messages: {
 }
 ```
 
-Свои тексты задаются через `App.extend('datepicker', { messages: {…} })` до монтирования.
+Свои тексты записываются в конфиг до регистрации:
+
+```js
+Object.assign(datepicker.messages, { required: 'Выберите дату' });
+App.create(datepicker);
+```
 
 ### Свой шаблон
 

@@ -56,7 +56,7 @@
 | `<modal-overlay>` | `position: absolute; top/left/right/bottom: 0; background-color: var(--modal-overlay-color, rgba(0,0,0,overlay_shading)); backdrop-filter: var(--modal-overlay-filter, blur(overlay_blur)); z-index: zIndex+1` |
 | `<modal-area>` | `position: absolute; top/left/right/bottom: 0; overflow-y: auto; overflow-x: clip; display: flex; align-items: flex-start; justify-content` по горизонтали из `location`; `pointer-events: all; z-index: zIndex+2` |
 | `<modal-container>` | `position: relative; flex-shrink: 0; width/height: max-content; max-width: 100vw` (при `fluid: true` — `width: 100%; max-width: none`); `pointer-events: all; z-index: zIndex+3; margin-*` по `location` |
-| `content` | `transition: inherit` |
+| `content` | `transition` слоя, см. [9](#9-css-анимация-через-атрибут-state) |
 
 > [!warning] Инлайн-стили не перебиваются обычным CSS
 > Правило из таблицы стилей вида `modal-container { width: 100% }` проиграет инлайну при любой
@@ -184,7 +184,7 @@ new Modal(params)
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
-| `duration` | `number` | `0` | Длительность CSS-перехода в секундах. Применяется как `transition: all {duration}s` на `<modal>`, и наследуется дочерними элементами. |
+| `duration` | `number` | `0` | Длительность CSS-перехода в секундах. Применяется как `transition: all {duration}s` на `<modal>` и наследуется дочерними элементами, доступна в CSS как `--modal-duration`. Свой `transition` - через переменные, см. [9](#9-css-анимация-через-атрибут-state). |
 | `zIndex` | `number` | `1000` | Базовый z-index. `<modal-overlay>` получает `zIndex+1`, `<modal-area>` — `zIndex+2`, `<modal-container>` — `zIndex+3`. |
 | `allow_interrupt` | `boolean` | `false` | Разрешить отмену текущей анимации при вызове обратного действия. Без него `show()` во время закрытия откладывается до `hidden`. |
 
@@ -204,6 +204,7 @@ new Modal(params)
 | `close_by_overlay` | `boolean` | `true` | Закрывать модал по клику мимо контента — в любом месте `<modal-area>` вне `<modal-container>`. Работает и при `overlay: false`. |
 | `close_by_esc` | `boolean` | `true` | Закрывать модал по нажатию клавиши `Escape`. При нескольких открытых окнах закрывается только верхнее (открытое последним). Если у верхнего окна `close_by_esc: false`, Esc ничего не закрывает. Неблокирующие окна (`blocking: false`) при выборе верхнего пропускаются. |
 | `return_focus` | `boolean` | `true` | После закрытия вернуть фокус элементу, который был активен до показа. Не срабатывает, если пользователь уже перевёл фокус за пределы окна. |
+| `trap_focus` | `boolean \| null` | `null` | Держать фокус в окне: при показе он переходит на `[autofocus]` или на само окно (`content` получает `tabindex="-1"`), `Tab` и `Shift+Tab` ходят по кругу внутри верхнего блокирующего окна. `null` - только у `content` с `aria-modal="true"`. Рамку фокуса на самом окне убирает проект: `outline: none`. |
 | `blocking` | `boolean` | `true` | `false` — окно не перекрывает страницу: `<modal-area>` пропускает клики (`pointer-events: none`, `overflow: visible`), прокрутка не блокируется, Esc его пропускает. Для уведомлений. |
 | `auto_close` | `number` | `-1` | Автоматически закрыть модал через N секунд после открытия. `-1` — выключено. |
 
@@ -471,6 +472,10 @@ const instance3 = Modal.find('modal');
 потомку) вызывает `hide()`. Обработчик делегирован на `content`, поэтому кнопки,
 добавленные или пересозданные позже (например, шаблоном `App`), тоже работают.
 
+Ссылка на раздел этой же страницы (`<a href="#price" action="close">`) закрывает окно, и после
+снятия блокировки страница прокручивается к разделу, а не на прежнее место. Клик, отменённый через
+`preventDefault()`, прокрутку не вызывает.
+
 ```html
 <div>
     <h2>Заголовок</h2>
@@ -495,8 +500,25 @@ const instance3 = Modal.find('modal');
 
 Доступные значения: `hidden`, `showing`, `shown`, `hiding`.
 
-`transition` задаётся через параметр `duration` и наследуется всеми дочерними
-элементами (`transition: inherit`).
+По умолчанию `transition` - это `all {duration}s` на `<modal>`, остальные слои его наследуют.
+Он стоит инлайном, поэтому обычное правило `transition` для `modal-container` не сработает. Свой
+переход задаётся переменными, без `!important`:
+
+| Переменная | Слой |
+|---|---|
+| `--modal-transition` | `<modal>` и все, кто наследует |
+| `--modal-overlay-transition` | `<modal-overlay>` |
+| `--modal-area-transition` | `<modal-area>` |
+| `--modal-container-transition` | `<modal-container>` |
+| `--modal-content-transition` | `content` |
+
+`--modal-duration` - длительность из параметра, её удобно брать в своих переходах:
+
+```css
+modal-container {
+    --modal-container-transition: translate var(--modal-duration) cubic-bezier(.2, .8, .2, 1);
+}
+```
 
 ### Основной принцип
 
@@ -602,6 +624,7 @@ new Modal({
 1. Inline-стили `body` восстанавливаются до исходных значений.
 2. Страница прокручивается обратно к сохранённой позиции через `window.scrollTo()`.
 3. `scrollBehavior` восстанавливается.
+4. Если окно закрыла ссылка на раздел страницы, страница прокручивается к нему.
 
 Этот подход позволяет правильно обрабатывать страницы с прокруткой: пользователь
 не «прыгает» наверх при открытии/закрытии модала.

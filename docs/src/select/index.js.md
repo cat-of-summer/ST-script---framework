@@ -107,6 +107,10 @@ select-option[disabled] { opacity: .4; cursor: default; }
 
 ## Замечания
 
+- Закрытый список скрыт готовым стилем: `visibility: hidden; opacity: 0; pointer-events: none`, у
+  `select-options` ещё и `z-index: 10`. Стиль лежит в `<style data-st-select>` первым элементом
+  `<head>` со специфичностью тега, правила проекта его перекрывают. Отключить:
+  `<meta name="st-select-styles" content="off">` до скрипта.
 - Нативный `<select>` остаётся в DOM визуально скрытым — значение уходит в форму, событие
   `change` диспатчится при каждом выборе.
 - Для `<select multiple>` выбор накапливается, панель не закрывается (`close_on_select`

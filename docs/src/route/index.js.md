@@ -208,7 +208,7 @@ router.get('login', () => { /* вне группы — без гарда isAdmin
 Объект маршрута в `detail` (у маршрутных событий):
 
 ```js
-{ name, pattern, uri, alias, params, values, query, path, url }
+{ name, pattern, uri, alias, params, values, query, path, url, source }
 //  ↑ неймспейс  ↑ полный путь  ↑ raw uri  ↑ {name:value}  ↑ позиционные значения
 ```
 
@@ -252,6 +252,7 @@ document.addEventListener('route:blog:post', …);      // только пост
 | `query` | GET-параметры текущего URL (объект из `location.search`). |
 | `path` | Путь на момент диспетчеризации: `location.pathname`, в `hash`-режиме — часть после `#`. |
 | `url` | `location.href` на момент диспетчеризации. |
+| `source` | Что вызвало разбор: `'init'` - загрузка страницы, `'navigate'` - `navigate()` или перехваченный клик, `'popstate'` - кнопки браузера (в `hash`-режиме - любая смена хеша мимо `Route`). Есть и в `detail` всех событий. |
 
 ### Методы
 
@@ -261,7 +262,7 @@ document.addEventListener('route:blog:post', …);      // только пост
 | `prefix(uri)` | Открыть вложенный контекст с префиксом. → `this` |
 | `group(closure)` | Выполнить замыкание в контексте и закрыть его. |
 | `middleware(fn \| fn[])` | Добавить гард(ы) в текущий контекст. → `this` |
-| `navigate(url, { replace? })` | Перейти по адресу. В SPA-режимах — через History API без перезагрузки, с повторной диспетчеризацией; в `static` — обычный переход `location.assign` / `location.replace`. |
+| `navigate(url, { replace?, state? })` | Перейти по адресу. `state` ложится в `history.state` вместе с адресом, обработчики его уже видят; без него - `null`, а в `hash`-режиме остаётся прежний. В SPA-режимах — через History API без перезагрузки, с повторной диспетчеризацией; в `static` — обычный переход `location.assign` / `location.replace`. |
 | `clone(params)` | Новый `Route` на базе текущего (слияние параметров/хуков, переопределение через `params`, ссылка на оригинал в `parent`). |
 
 ---

@@ -143,6 +143,9 @@ docker run --rm -v "$PWD:/repo" -e PLAYWRIGHT_FROM=/path/to/node_modules/     --
 `PLAYWRIGHT_FROM` — каталог, из которого резолвится пакет `playwright`, если он стоит не в этом
 репозитории.
 
+При выпуске тега все тесты гоняет CI: команда лежит в переменной `CI_COMMAND` окружения `main`.
+Провал в Chromium останавливает публикацию, провал в Firefox и WebKit остаётся предупреждением.
+
 ## Examples
 
 See `examples/` for runnable HTML pages. `examples/cdn-demo.html` exercises both
