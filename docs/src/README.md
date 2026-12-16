@@ -9,6 +9,7 @@
 - [core](core/)
 - [loader](loader/)
 - [mask](mask/)
+- [merge](merge/)
 - [modal](modal/)
 - [observer](observer/)
 - [route](route/)
