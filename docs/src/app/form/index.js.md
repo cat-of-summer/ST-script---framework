@@ -86,7 +86,7 @@ form.configure({
 | Что | Источники по порядку, последний побеждает |
 |---|---|
 | `action`, `method`, `headers` | значение в `App.create` (`null`) → атрибут `:action`… на элементе → присваивание в коде |
-| `validate` | вызовы `configure()` / `validate()` сливаются по ключу-селектору: одинаковый ключ заменяется |
+| `validate` | вызовы `configure()` / `validate()` сливаются [`deepMerge`](../../core/index.js.md#coredeepmergeconfigs) по ключу-селектору: функция по тому же ключу заменяет прежнюю, `undefined` ничего не меняет, `null` снимает валидатор |
 | `form`, `field` | **не заменяются, а накапливаются**: каждый `configure()` добавляет свои обработчики, они вызываются в порядке вызовов |
 
 > [!warning] Одно поле — один валидатор
@@ -265,12 +265,17 @@ form.fill({
 
 ### validate(validators)
 
-Добавляет или обновляет валидаторы программно. Сливается с существующими.
+Добавляет или обновляет валидаторы программно. Словарь сливается с прежним через
+[`deepMerge`](../../core/index.js.md#coredeepmergeconfigs): функция по тому же ключу заменяет прежнюю,
+`undefined` ничего не меняет, `null` снимает валидатор с полей ключа - их проверяют только нативные
+ограничения.
 
 ```js
 form.validate({
-    '[type="tel"]': input => /^\+7/.test(input.value) ? '' : 'Неверный формат',
+    '[type="tel"]': input => /^\+421/.test(input.value) ? '' : 'Неверный формат',
 });
+
+form.validate({ '[type="tel"]': null });   // снять
 ```
 
 ### hide() / show()
@@ -365,7 +370,7 @@ form.configure({
 
 ```js
 {
-    '[type="tel"]': input => /^\+7\s\(\d{3}\)/.test(input.value.trim())
+    '[type="tel"]': input => /^\+421\s\d{3}/.test(input.value.trim())
         ? ''
         : 'Неверный формат номера телефона',
     '[name="agree"]': input => input.checked
@@ -438,14 +443,14 @@ document.querySelectorAll('st-app[app="form"]').forEach(form => {
             new Mask({
                 target: form.querySelectorAll('[type="phone"], [type="tel"]'),
                 mask: [
-                    '{8=>+7} (000) 000-00-00',
-                    '+7 (000) 000-00-00',
+                    '{0=>+421} 000 000 000',
+                    '+421 000 000 000',
                 ],
             });
         },
         validate: {
             '[type="phone"], [type="tel"]': input =>
-                /^\+7 \(\d{3}\) \d{3}-\d{2}-\d{2}$/.test(input.value.trim())
+                /^\+421 \d{3} \d{3} \d{3}$/.test(input.value.trim())
                     ? ''
                     : 'Неверный формат номера телефона',
         },

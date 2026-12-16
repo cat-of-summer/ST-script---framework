@@ -1,4 +1,5 @@
 import Core from '../../core/index.js';
+import { deepMerge } from '../../_traits/merge.js';
 
 export default {
     app: 'form',
@@ -8,8 +9,11 @@ export default {
     headers: null,
 
     validators: {},
+    // Словарь { name | селектор: fn(field) } сливается с прежним через deepMerge (_traits/merge.js),
+    // как правила полей в шаблонах: функция по тому же ключу заменяет прежнюю, undefined ничего не
+    // меняет, null снимает валидатор с полей ключа.
     validate(new_validators) {
-        this.validators = { ...this.validators, ...new_validators };
+        this.validators = deepMerge(this.validators, new_validators);
     },
     configure(config) {
         const self = this;
@@ -99,6 +103,11 @@ export default {
                 if (!self.form) return;
                 for (const [key, fn] of Object.entries(validators)) {
                     self.fields(key).forEach(field => {
+                        if (typeof fn !== 'function') {
+                            if (self._validators.delete(field)) field.setCustomValidity('');
+                            return;
+                        }
+
                         self._validators.set(field, fn);
 
                         if (field.__validatorPatched) return;

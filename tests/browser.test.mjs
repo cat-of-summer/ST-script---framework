@@ -38,7 +38,10 @@ await context.route('**/*', route => {
 // Ждёт условия, а не фиксированную паузу: анимации Modal идут через requestAnimationFrame,
 // и в контейнере кадр может прийти позже любых разумных 200 мс. Предел - в шагах, а не по Date.now():
 // clock.setFixedTime календаря останавливает часы всему контексту.
-const UNTIL = `<script>window.until = (fn, ms = 3000) => new Promise(r => { let left = ms / 10; let t = () => fn() || left-- <= 0 ? r() : setTimeout(t, 10); t(); });</script>`;
+// idle() - переходы Toggle и Modal закончились: два кадра (клик и первый кадр перехода), затем ни у кого нет
+// state="…ing". Вместо паузы на глаз: под нагрузкой кадры и таймеры переходов приходят позже.
+const UNTIL = `<script>window.until = (fn, ms = 3000) => new Promise(r => { let left = ms / 10; let t = () => fn() || left-- <= 0 ? r() : setTimeout(t, 10); t(); });
+    window.idle = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => until(() => !document.querySelector('[state$="ing"]')));</script>`;
 
 // Открывает страницу с разметкой body и подключёнными модулями.
 async function open(body, modules = ['app'], url = '/', setup) {
@@ -899,7 +902,9 @@ await test('Cookie.callback: записанный null не перезапуск
     let calls = await page.evaluate(async () => {
         let calls = 0;
         Cookie.callback('cb', () => calls++, { interval: 0.05, value: null });
-        await new Promise(r => setTimeout(r, 400));
+        // Первый вызов - по условию; затем несколько интервалов, за которые повтора быть не должно.
+        await until(() => calls);
+        await new Promise(r => setTimeout(r, 300));
         return calls;
     });
     eq(calls, 1, 'колбэк один раз при interval и value: null');
@@ -1341,7 +1346,7 @@ await test('Toggle anchor: history.state роутера сохраняется',
         history.replaceState({ router: 1 }, '');
         new Toggle({ trigger: '#t', anchor: true });
         document.querySelector('#t').click();
-        await new Promise(r => setTimeout(r, 50));
+        await until(() => location.hash == '#t');
         let replaced = [location.hash, history.state];
         return replaced;
     });
@@ -1373,7 +1378,7 @@ function tabs({ bar = '', pill = 'transition: transform .3s, width .3s;', attrs 
 const TABS_HELPERS = `<script>
     window.T = id => document.querySelector('[data-t="' + id.slice(1) + '"]') ?? document.querySelector(id);
     window.on = id => ['activating', 'active'].includes(T(id).getAttribute('state'));
-    window.done = () => new Promise(r => setTimeout(r, 50));
+    window.done = idle;
     window.bar = () => document.querySelector('#bar');
     window.fully = (id, pad = 0) => {
         let t = T(id).getBoundingClientRect(), b = bar().getBoundingClientRect();
@@ -1609,9 +1614,11 @@ await test('Toggle reveal: плавная прокрутка и быстрые �
             T(id).click();
             await new Promise(r => requestAnimationFrame(r));
         }
+        let end = () => bar().scrollLeft === bar().scrollWidth - bar().clientWidth;
         await settled();
-        await new Promise(r => setTimeout(r, 400));
-        return { fully: fully('#t6'), on: onPill('#t6'), end: bar().scrollLeft === bar().scrollWidth - bar().clientWidth };
+        // Пилюля доезжает CSS-переходом: ждём, пока встанет на таб, а не паузу на глаз.
+        await until(() => fully('#t6') && onPill('#t6') && end());
+        return { fully: fully('#t6'), on: onPill('#t6'), end: end() };
     });
     eq(result, { fully: true, on: true, end: true }, 'итог — последний таб, пилюля на нём');
     await page.close();
@@ -1714,6 +1721,33 @@ await test('Form.is_done: экран «Спасибо» после успеха,
     await page.close();
 });
 
+await test('Form.validate: словарь сливается через deepMerge, undefined не затирает, null снимает валидатор', async () => {
+    let page = await open(FORM, ['app', 'app/form']);
+    let result = await page.evaluate(async () => {
+        App.create(Form);
+        let app = document.querySelector('st-app');
+        await until(() => app.form);
+        let field = app.field('name'), wait = () => new Promise(r => setTimeout(r, 30)), seen = [];
+        let state = () => (field.checkValidity(), field.validationMessage);
+
+        app.validate({ name: f => f.value ? '' : 'A' });
+        app.validate({ name: f => f.value == 'ok' ? '' : 'B' });
+        await wait();
+        field.value = 'x';
+        seen.push(state(), Object.keys(app.validators));
+        app.validate({ name: undefined });
+        await wait();
+        seen.push(state());
+        app.validate({ name: null });
+        await wait();
+        seen.push(state(), field.checkValidity());
+        return seen;
+    });
+    eq(result, ['B', ['name'], 'B', '', true], 'та же функция по ключу заменяется, undefined - нет, null снимает');
+    eq(page.errors, [], 'без ошибок');
+    await page.close();
+});
+
 await test('Form в модалке: рецепт с on_hide возвращает чистую форму', async () => {
     let page = await open(`<div id="box">${FORM}<button id="close" action="close">x</button></div>`, ['app', 'app/form', 'modal']);
     await page.evaluate(() => {
@@ -1778,7 +1812,7 @@ await test('Shape: data-shape-ready ставится после расчёта, 
         new Shape({ target: '#b', scale: 0 });
         let hidden = document.querySelector('#b').hasAttribute('data-shape-ready');
         document.querySelector('#b').style.display = '';
-        await new Promise(r => setTimeout(r, 80));
+        await until(() => document.querySelector('#b').hasAttribute('data-shape-ready'));
         return { before, flatD, ready, cleared, curvedD, hidden, shown: document.querySelector('#b').hasAttribute('data-shape-ready') };
     });
     eq([result.before, result.ready, result.cleared], [false, true, false], 'метка появляется после расчёта и уходит в destroy');
@@ -2083,27 +2117,26 @@ await test('Toggle.refresh: вкладки из #for внутри <st-app>', asy
     let page = await open(`<st-app app="tabs"><div><button #for="t in tabs" #key="t" role="tab" class="tab" target="#p-{{ t }}">{{ t }}</button></div>
         <section #for="t in tabs" #key="t" id="p-{{ t }}" class="panel">{{ t }}</section></st-app>`, ['app', 'toggle'], '/#p-b');
     let result = await page.evaluate(async () => {
-        let wait = () => new Promise(r => setTimeout(r, 50));
-        let app = document.querySelector('st-app');
+        let app = document.querySelector('st-app'), tabs = () => [...app.querySelectorAll('.tab')];
         // Toggle создан раньше, чем отрисовались вкладки: триггеры — функцией.
         let toggle = new Toggle({ trigger: () => app.querySelectorAll('.tab'), group: 'radio', anchor: 'target' });
         app.addEventListener('updated', () => toggle.refresh());
         app.addEventListener('rendered', () => toggle.refresh());
         App.create({ app: 'tabs', tabs: ['a', 'b'] });
-        await until(() => app.querySelector('.tab'));
-        await wait();
+        await until(() => document.querySelector('#p-b')?.getAttribute('state') == 'active');
         let fromHash = document.querySelector('#p-b').getAttribute('state');
         app.tabs.push('c');
-        await wait();
-        app.querySelectorAll('.tab')[2].click();
-        await wait();
-        let afterNew = [...app.querySelectorAll('.tab')].map(t => t.getAttribute('aria-selected'));
+        // Новую вкладку refresh() взял: aria-selected ставит привязка.
+        await until(() => tabs()[2]?.hasAttribute('aria-selected'));
+        tabs()[2].click();
+        await until(() => location.hash == '#p-c'); await idle();
+        let afterNew = tabs().map(t => t.getAttribute('aria-selected'));
         let hash = location.hash;
         app.tabs.splice(0, 1);
-        await wait();
-        app.querySelectorAll('.tab')[0].click();
-        await wait();
-        return [fromHash, afterNew, hash, [...app.querySelectorAll('.tab')].map(t => t.getAttribute('aria-selected')), location.hash];
+        await until(() => tabs().length == 2);
+        tabs()[0].click();
+        await until(() => location.hash == '#p-b'); await idle();
+        return [fromHash, afterNew, hash, tabs().map(t => t.getAttribute('aria-selected')), location.hash];
     });
     eq(result, [
         'active',
@@ -2173,7 +2206,7 @@ await test('App: атрибут ready после отрисовки, debug по�
         App.create({ app: 'rd', obj: { label: 'a' }, rows: undefined });
         let el = document.querySelector('st-app');
         let early = el.hasAttribute('ready');
-        await new Promise(r => setTimeout(r, 60));
+        await until(() => el.hasAttribute('ready'));
         return { early, ready: el.hasAttribute('ready') };
     });
     eq(result.ready, true, 'ready ставится после первой отрисовки');
@@ -2487,9 +2520,9 @@ await test('Toggle: destroy() в середине перехода не меня
 await test('Toggle: триггер, который сам себе цель, переключается дальше', async () => {
     let page = await open(`<button id="b" trigger target="#b">x</button>`, ['toggle']);
     let result = await page.evaluate(async () => {
-        let wait = () => new Promise(r => setTimeout(r, 200)), out = [];
+        let out = [];
         new Toggle({});
-        for (let i = 0; i < 3; i++) { b.click(); await wait(); out.push(b.getAttribute('state')); }
+        for (let i = 0; i < 3; i++) { b.click(); await idle(); out.push(b.getAttribute('state')); }
         return out;
     });
     eq(result, ['active', 'inactive', 'active'], 'переход цели не держит триггер');
