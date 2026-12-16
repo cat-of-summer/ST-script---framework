@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Toggle — аккордеон / переключатель / hover-меню</title>
+  <title>Toggle - аккордеон, вкладки, переключатель, hover-меню</title>
 
   <!-- IIFE / global build (работает по file://, без CORS). Глобал: window.Toggle -->
   <script defer src="../dist/toggle.min.js"></script>
@@ -16,17 +16,22 @@
     [trigger] { cursor: pointer; user-select: none; }
 
     /* --- Аккордеон --- */
-    .acc-item [trigger] { padding: 12px 16px; background: #f3f3f3; border-radius: 8px; margin-top: 6px; }
+    .acc-item [trigger] {
+      display: block; width: 100%; text-align: left; font: inherit; border: 0;
+      padding: 12px 16px; background: #f3f3f3; border-radius: 8px; margin-top: 6px;
+    }
+    .acc-item h3 { margin: 0; font-size: inherit; }
     .acc-item [trigger][state="active"],
     .acc-item [trigger][state="activating"] { background: #137333; color: #fff; }
 
     .acc-body {
-      overflow: hidden;
-      transition: grid-template-rows .3s ease, opacity .3s ease;
-      display: grid; grid-template-rows: 0fr; opacity: 0;
+      display: grid; grid-template-rows: 0fr; visibility: hidden;
+      transition: grid-template-rows .3s, visibility 0s linear .3s;
     }
-    .acc-body > div { min-height: 0; }
-    .acc-body[state="active"], .acc-body[state="activating"] { grid-template-rows: 1fr; opacity: 1; }
+    .acc-body > div { min-height: 0; overflow: hidden; }
+    .acc-body[state="active"], .acc-body[state="activating"] {
+      grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows .3s, visibility 0s;
+    }
 
     /* --- Кнопка-переключатель --- */
     .switch {
@@ -56,19 +61,18 @@
     /* --- Табы (deep-linking + keep_history) --- */
     .tabs-nav { display: flex; gap: 4px; border-bottom: 2px solid #e0e0e0; }
     .tab-link {
+      font: inherit; border: 0; cursor: pointer;
       padding: 10px 18px; border-radius: 8px 8px 0 0; background: #f3f3f3;
       margin-bottom: -2px; border-bottom: 2px solid transparent;
     }
     .tab-link[state="active"], .tab-link[state="activating"] {
       background: #fff; border-bottom-color: #1a73e8; color: #1a73e8; font-weight: 600;
     }
-    .tab-panel {
-      padding: 16px 4px; transition: opacity .2s ease;
-      opacity: 0; height: 0; overflow: hidden;
-    }
-    .tab-panel[state="active"], .tab-panel[state="activating"] {
-      opacity: 1; height: auto; overflow: visible;
-    }
+    /* Панель любой вложенности: правило по роли и state. */
+    [role="tabpanel"]:not([state="active"], [state="activating"]) { display: none; }
+    .tab-panel { padding: 16px 4px; }
+    .tabs-nav.inner { margin-top: 4px; }
+    .tabs-nav.inner .tab-link { padding: 6px 14px; font-size: 14px; }
 
     /* --- Лента табов с прокруткой и индикатором --- */
     /* Индикатор — внутри ленты: прокручивается вместе с табами. Координаты пишет Toggle. */
@@ -97,19 +101,21 @@
      (<code>inactive → activating → active → deactivating</code>) у триггера и его целей.
      Вся анимация — на CSS.</p>
 
-  <h2>1. Аккордеон (взаимоисключение — вручную в <code>on_activate</code>)</h2>
+  <h2>1. Аккордеон (<code>group: true</code>)</h2>
+  <p>Открыт один пункт или ни одного; <code>aria-expanded</code> ведёт Toggle. Кнопки в Tab-обходе все,
+     <code>Enter</code> и <code>Space</code> - обычный клик.</p>
   <div id="accordion">
     <div class="acc-item">
-      <div trigger target="#a1">Раздел 1</div>
-      <div class="acc-body" id="a1"><div style="padding:12px 16px">Содержимое первого раздела.</div></div>
+      <h3><button id="q1" trigger target="#a1" aria-expanded="false" aria-controls="a1">Сколько идёт доставка?</button></h3>
+      <div class="acc-body" id="a1" role="region" aria-labelledby="q1"><div style="padding:12px 16px">По Словакии - 1-2 рабочих дня, Packeta или DPD.</div></div>
     </div>
     <div class="acc-item">
-      <div trigger target="#a2">Раздел 2</div>
-      <div class="acc-body" id="a2"><div style="padding:12px 16px">Содержимое второго раздела.</div></div>
+      <h3><button id="q2" trigger target="#a2" aria-expanded="false" aria-controls="a2">Как оплатить?</button></h3>
+      <div class="acc-body" id="a2" role="region" aria-labelledby="q2"><div style="padding:12px 16px">Картой, Apple Pay или Google Pay.</div></div>
     </div>
     <div class="acc-item">
-      <div trigger target="#a3">Раздел 3</div>
-      <div class="acc-body" id="a3"><div style="padding:12px 16px">Содержимое третьего раздела.</div></div>
+      <h3><button id="q3" trigger target="#a3" aria-expanded="false" aria-controls="a3">Можно вернуть товар?</button></h3>
+      <div class="acc-body" id="a3" role="region" aria-labelledby="q3"><div style="padding:12px 16px">Да, в течение 14 дней без объяснения причин.</div></div>
     </div>
   </div>
 
@@ -117,7 +123,7 @@
   <div class="switch" trigger id="theme-switch"></div>
   <p>Состояние: <span id="switch-state">inactive</span></p>
 
-  <h2>3. Hover-меню (action: 'hover', target — соседний элемент)</h2>
+  <h2>3. Hover-меню (action: 'hover', target - выпадашка внутри триггера)</h2>
   <!-- trigger на обёртке .menu: .menu-drop — её DOM-потомок, наведение на пункты считается «внутри» -->
   <div class="menu" trigger>
     <div class="menu-trigger">Наведи на меню ▾</div>
@@ -126,19 +132,28 @@
     </div>
   </div>
 
-  <h2>4. Табы (deep-linking + <code>keep_history: true</code>)</h2>
-  <p>Клик по вкладке дописывает <code>#id</code> панели в URL. Открой страницу со ссылкой
-     <a href="#tab-shipping">…toggle.html#tab-shipping</a> — сразу откроется вторая вкладка.
-     При <code>keep_history: true</code> кнопка браузера «назад» возвращает предыдущую вкладку.</p>
+  <h2>4. Вкладки (<code>group: 'radio'</code>, клавиатура, якорь в URL) и вложенные вкладки</h2>
+  <p>Стрелки <code>←</code>/<code>→</code>, <code>Home</code>, <code>End</code> переключают вкладки,
+     в Tab-обходе одна вкладка уровня. Клик дописывает <code>#id</code> панели в URL: ссылка
+     <a href="#tab-shipping">…toggle.html#tab-shipping</a> открывает вторую вкладку, а при
+     <code>keep_history: true</code> кнопка браузера "назад" возвращает предыдущую.
+     Во "Доставке" - вложенные вкладки: свой экземпляр, выбор сохраняется при смене внешней вкладки.</p>
   <div id="tabs">
-    <div class="tabs-nav">
-      <div class="tab-link" trigger target="#tab-overview">Обзор</div>
-      <div class="tab-link" trigger target="#tab-shipping">Доставка</div>
-      <div class="tab-link" trigger target="#tab-reviews">Отзывы</div>
+    <div class="tabs-nav" role="tablist" aria-label="О товаре">
+      <button class="tab-link" role="tab" id="t-overview" trigger target="#tab-overview" aria-controls="tab-overview" state="active">Обзор</button>
+      <button class="tab-link" role="tab" id="t-shipping" trigger target="#tab-shipping" aria-controls="tab-shipping">Доставка</button>
+      <button class="tab-link" role="tab" id="t-reviews" trigger target="#tab-reviews" aria-controls="tab-reviews">Отзывы</button>
     </div>
-    <div class="tab-panel" id="tab-overview">Описание товара и основные характеристики.</div>
-    <div class="tab-panel" id="tab-shipping">Сроки и стоимость доставки, способы оплаты.</div>
-    <div class="tab-panel" id="tab-reviews">Отзывы покупателей и оценки.</div>
+    <div class="tab-panel" role="tabpanel" id="tab-overview" aria-labelledby="t-overview" tabindex="0" state="active">Описание товара и основные характеристики.</div>
+    <div class="tab-panel" role="tabpanel" id="tab-shipping" aria-labelledby="t-shipping">
+      <div class="tabs-nav inner" role="tablist" aria-label="Способ доставки">
+        <button class="tab-link" role="tab" id="t-packeta" trigger target="#ship-packeta" aria-controls="ship-packeta" state="active">Packeta</button>
+        <button class="tab-link" role="tab" id="t-dpd" trigger target="#ship-dpd" aria-controls="ship-dpd">DPD</button>
+      </div>
+      <div class="tab-panel" role="tabpanel" id="ship-packeta" aria-labelledby="t-packeta" tabindex="0" state="active">Пункт выдачи Packeta в Братиславе: 1-2 дня, 2,90 €.</div>
+      <div class="tab-panel" role="tabpanel" id="ship-dpd" aria-labelledby="t-dpd" tabindex="0">Курьер DPD до двери: 1-2 дня, 4,90 €.</div>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="tab-reviews" aria-labelledby="t-reviews" tabindex="0">Отзывы покупателей и оценки.</div>
   </div>
 
   <h2>5. Лента табов с прокруткой и индикатором (<code>indicator</code>, <code>reveal</code>)</h2>
@@ -154,15 +169,12 @@
     window.addEventListener('DOMContentLoaded', () => {
     const Toggle = window.Toggle;
 
-    // 1. Аккордеон. Группировки «из коробки» нет — закрываем соседей в on_activate.
-    const accordion = new Toggle({
+    // 1. Аккордеон: открытие пункта закрывает остальные, повторный клик закрывает текущий.
+    //    target берётся из атрибута target="" каждого триггера.
+    new Toggle({
       duration: 0.3,
       trigger: '#accordion [trigger]',
-      // target берётся из атрибута target="" каждого триггера
-      before_activate(trigger) {
-        for (const other of document.querySelectorAll('#accordion [trigger]'))
-          if (other !== trigger) accordion.deactivate(other);
-      },
+      group: true,
     });
 
     // 2. Переключатель — без target, триггер переключает только себя.
@@ -183,21 +195,25 @@
       target: trigger => trigger.querySelector('.menu-drop'),
     });
 
-    // 4. Табы — взаимоисключение + deep-linking. У триггеров id нет, берётся id панели
-    //    (target="#tab-…"). keep_history: true → каждое переключение пишется в историю,
-    //    кнопка «назад» возвращает предыдущую вкладку.
-    const tabs = new Toggle({
-      duration: 0.2,
-      trigger: '#tabs [trigger]',
+    // 4. Вкладки. Внешний уровень - только вкладки прямого tablist: селектор '#tabs [trigger]'
+    //    захватил бы и вложенные, и клик по ним закрывал бы "Доставку".
+    //    anchor: 'target' - в hash id панели; keep_history: true - "назад" возвращает вкладку.
+    new Toggle({
+      trigger: '#tabs > [role="tablist"] > [role="tab"]',
+      group: 'radio',
+      keyboard: true,
+      anchor: 'target',
       keep_history: true,
-      before_activate(trigger) {
-        for (const other of document.querySelectorAll('#tabs [trigger]'))
-          if (other !== trigger) tabs.deactivate(other);
-      },
     });
 
-    // 5. Лента табов: двенадцать вкладок не помещаются, стартовая — state="active" в разметке.
-    //    Создаётся раньше вкладки по умолчанию из п. 4: её activate() перепишет хеш.
+    //    Вложенные вкладки - свой экземпляр: group и стрелки действуют внутри одного Toggle.
+    document.querySelectorAll('#tabs [role="tabpanel"] [role="tablist"]').forEach(list => new Toggle({
+      trigger: () => list.querySelectorAll(':scope > [role="tab"]'),
+      group: 'radio',
+      keyboard: true,
+    }));
+
+    // 5. Лента табов: двенадцать вкладок не помещаются, стартовая - state="active" в разметке.
     const names = ['Обзор', 'Характеристики', 'Доставка', 'Оплата', 'Отзывы', 'Вопросы',
                    'Гарантия', 'Сервис', 'Комплектация', 'Документы', 'Аксессуары', 'Похожие'];
     names.forEach((name, i) => {
@@ -215,11 +231,6 @@
       indicator: '#strip .strip-pill',
       reveal: true,
     });
-
-    // Дефолтная вкладка: если по #id из URL ничего не открылось — открыть первую.
-    const anyActive = [...document.querySelectorAll('#tabs [trigger]')]
-      .some(t => ['active', 'activating'].includes(t.getAttribute('state')));
-    if (!anyActive) tabs.activate(document.querySelector('#tabs [trigger]'));
 
     });
   </script>

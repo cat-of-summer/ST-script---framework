@@ -1,7 +1,9 @@
-import { disown, elements, find, linked, own, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { disown, elements, find, linked, own, ready, rescannable } from '../_traits/hasInstanceSymbol.js';
 
 export default class Uploader {
     static find = find;
+    // Дождаться экземпляра на элементе: Promise, который разрешится, когда Uploader возьмёт элемент.
+    static ready = (target, options) => ready(target, Uploader, options);
 
     #targets = [];
     #pickers = [];

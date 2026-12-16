@@ -1,4 +1,5 @@
-import { elements, find, own, disown } from '../_traits/hasInstanceSymbol.js';
+import { disown, elements, find, own, ready } from '../_traits/hasInstanceSymbol.js';
+import { deepMerge } from '../_traits/merge.js';
 import { parse, build, pick } from './_engine.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -28,12 +29,20 @@ export default class Shape {
 
     static find = find;
 
+    // Дождаться экземпляра на элементе: Promise, который разрешится, когда Shape возьмёт элемент.
+    static ready = (target, options) => ready(target, Shape, options);
+
     get params() { return this.#params; }
 
     get elements() { return [...this.#shapes.keys()]; }
 
     clone(params) {
-        return new Shape({ ...this.#params, ...this.#methods, ...params, parent: this });
+        // Параметры исходного экземпляра, поверх — переданные: обычные объекты сливаются вглубь,
+        // массивы, элементы и хуки заменяются, undefined не перебивает (см. _traits/merge.js).
+        // Шкала breakpoints — одно значение: переданная заменяет шкалу исходного целиком.
+        let merged = deepMerge(this.#params, this.#methods, params, { parent: this });
+        if (params?.breakpoints !== undefined) merged.breakpoints = params.breakpoints;
+        return new Shape(merged);
     }
 
     constructor(params) {

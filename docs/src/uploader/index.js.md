@@ -22,6 +22,7 @@ import Uploader from '@cat-of-summer/st-script/uploader';
 |---|---|
 | `Uploader.formatSize(bytes)` | Преобразует байты в читаемую строку (Б, КБ, МБ, ГБ, ТБ) |
 | `Uploader.find(element \| selector)` | Возвращает экземпляр, которому принадлежит контейнер (или `undefined`) |
+| `Uploader.ready(element \| selector)` | `Promise` с экземпляром, когда он возьмёт контейнер: сразу или позже, см. [`ready`](../../README.md#экземпляр-по-элементу-find-и-ready) |
 
 ## Конструктор
 

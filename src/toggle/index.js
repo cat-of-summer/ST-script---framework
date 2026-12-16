@@ -1,4 +1,5 @@
-import { disown, element, elements, expose, find, own, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { disown, element, elements, expose, find, own, ready, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { deepMerge } from '../_traits/merge.js';
 
 
 const active = el => ['active', 'activating'].includes(el.getAttribute('state'));
@@ -32,15 +33,15 @@ export default class Toggle {
 
     static find = find;
 
+    // Дождаться экземпляра на элементе: Promise, который разрешится, когда Toggle возьмёт элемент.
+    static ready = (target, options) => ready(target, Toggle, options);
+
     get params() {return this.#params;}
 
     clone(params) {
-        return new Toggle({
-            ...this.#params,
-            ...this.#methods,
-            ...params,
-            parent: this
-        });
+        // Параметры исходного экземпляра, поверх — переданные: обычные объекты сливаются вглубь,
+        // массивы, элементы и хуки заменяются, undefined не перебивает (см. _traits/merge.js).
+        return new Toggle(deepMerge(this.#params, this.#methods, params, { parent: this }));
     }
 
     constructor(params) {

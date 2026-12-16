@@ -40,7 +40,42 @@ export const linked = (signal) => {
 
 export const find = (param) => element(param)?.[instance];
 
-export const own = (el, inst) => { if (el) el[instance] = inst; return el; };
+// Ждущие ready(): элемент или селектор, класс экземпляра, resolve.
+const waiting = new Set();
+
+// Экземпляр класса type на элементе — сразу, если элемент уже взят, иначе когда модуль его
+// возьмёт (own в конструкторе или refresh). Селектор сверяется с каждым взятым элементом,
+// поэтому элемента может ещё не быть в DOM. Проверка класса нужна при сборке из исходников:
+// там реестр общий, и на поле с Mask и Validator лежит последний из них.
+export const ready = (param, type, { signal } = {}) => {
+    let inst = find(param);
+    if (inst instanceof type) return Promise.resolve(inst);
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    if (!(param instanceof Element)) {
+        if (typeof param != 'string') return Promise.reject(new TypeError('ready(): нужен элемент или CSS-селектор'));
+        try { document.createDocumentFragment().querySelector(param); } catch (e) { return Promise.reject(e); }
+    }
+
+    return new Promise((resolve, reject) => {
+        let entry = { param, type, resolve };
+        waiting.add(entry);
+        signal?.addEventListener('abort', () => { waiting.delete(entry); reject(signal.reason); }, { once: true });
+    });
+};
+
+export const own = (el, inst) => {
+    if (!el) return el;
+    el[instance] = inst;
+
+    if (inst != null)
+        for (let entry of waiting)
+            if (inst instanceof entry.type && (entry.param === el || typeof entry.param == 'string' && el.matches(entry.param))) {
+                waiting.delete(entry);
+                entry.resolve(inst);
+            }
+
+    return el;
+};
 
 // Опубликовать API владельца прямо на элементе: input.raw(), select.open() и т.п.
 // Свойства неперечислимые (не попадают в Object.keys и JSON). Занятое имя — нативное

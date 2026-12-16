@@ -1,4 +1,5 @@
-import { disown, element, elements, expose, find, linked, own, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { disown, element, elements, expose, find, linked, own, ready, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { deepMerge } from '../_traits/merge.js';
 import { build, run, run_all, render, caret_for, cap, prepare, has_slots } from './_engine.js';
 import { spans, type_ahead, settle, step, in_range } from './_groups.js';
 
@@ -45,12 +46,20 @@ export default class Mask {
 
     static find = find;
 
+    // Дождаться экземпляра на элементе: Promise, который разрешится, когда Mask возьмёт элемент.
+    static ready = (target, options) => ready(target, Mask, options);
+
     get params() { return this.#params; }
 
     get value() { return this.#inputs.map(input => input.value); }
 
     clone(params) {
-        return new Mask({ ...this.#params, ...this.#methods, ...params, parent: this });
+        // Параметры исходного экземпляра, поверх — переданные: обычные объекты сливаются вглубь,
+        // массивы, элементы и хуки заменяются, undefined не перебивает (см. _traits/merge.js).
+        // mask — шаблон или набор шаблонов: переданный заменяет набор исходного целиком.
+        let merged = deepMerge(this.#params, this.#methods, params, { parent: this });
+        if (params?.mask !== undefined) merged.mask = params.mask;
+        return new Mask(merged);
     }
 
     constructor(params) {

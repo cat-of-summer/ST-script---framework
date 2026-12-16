@@ -1,4 +1,5 @@
-import { element, elements, find, own, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { element, elements, find, own, ready, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { deepMerge } from '../_traits/merge.js';
 import { parse_zone, measure, state_of, progress_of, intersects, steps } from './_engine.js';
 
 const CALLBACKS = ['before_init', 'on_init', 'on_enter', 'on_leave', 'on_progress', 'on_cross', 'on_uncross'];
@@ -28,12 +29,17 @@ export default class Observer {
 
     static find = find;
 
+    // Дождаться экземпляра на элементе: Promise, который разрешится, когда Observer возьмёт элемент.
+    static ready = (target, options) => ready(target, Observer, options);
+
     get params() { return this.#params; }
 
     get elements() { return [...this.#states.keys()]; }
 
     clone(params) {
-        return new Observer({ ...this.#params, ...this.#methods, ...params, parent: this });
+        // Параметры исходного экземпляра, поверх — переданные: обычные объекты сливаются вглубь,
+        // массивы, элементы и хуки заменяются, undefined не перебивает (см. _traits/merge.js).
+        return new Observer(deepMerge(this.#params, this.#methods, params, { parent: this }));
     }
 
     constructor(params) {

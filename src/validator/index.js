@@ -1,4 +1,5 @@
-import { disown, elements, expose, find, linked, own, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { disown, elements, expose, find, linked, own, ready, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { deepMerge } from '../_traits/merge.js';
 
 export default class Validator {
 
@@ -13,13 +14,18 @@ export default class Validator {
 
     static find = find;
 
+    // Дождаться экземпляра на элементе: Promise, который разрешится, когда Validator возьмёт элемент.
+    static ready = (target, options) => ready(target, Validator, options);
+
     get params() { return this.#params; }
 
     // Валидность по привязанным элементам без state и хуков (customValidity синхронизируется).
     get valid() { return this.#elements.map(el => this.#sync(el).valid); }
 
     clone(params) {
-        return new Validator({ ...this.#params, ...this.#methods, ...params, parent: this });
+        // Параметры исходного экземпляра, поверх — переданные: обычные объекты сливаются вглубь,
+        // массивы, элементы и хуки заменяются, undefined не перебивает (см. _traits/merge.js).
+        return new Validator(deepMerge(this.#params, this.#methods, params, { parent: this }));
     }
 
     constructor(params) {

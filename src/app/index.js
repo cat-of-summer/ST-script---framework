@@ -1,3 +1,5 @@
+import { chain } from '../_traits/merge.js';
+
 export default class App extends HTMLElement {
     static #boolean_attributes = new Set(['disabled', 'checked', 'readonly', 'required', 'selected', 'hidden', 'open', 'autofocus']);
     // Атрибут у них — только начальное значение: после действий пользователя браузер
@@ -22,6 +24,37 @@ export default class App extends HTMLElement {
     static helpers(helpers = {}) {
         Object.assign(App.#globalHelpers, helpers);
         return App.#globalHelpers;
+    }
+
+    // Ждущие App.ready(): элемент или селектор и resolve.
+    static #waiting = new Set();
+
+    // Дождаться отрисовки <st-app>: Promise с самим элементом (он и есть экземпляр). Уже
+    // отрисованный — сразу; иначе — после первого rendered. Селектор сверяется с каждым
+    // отрисованным приложением, поэтому элемента может ещё не быть в DOM.
+    static ready(target, { signal } = {}) {
+        let el;
+        try { el = target instanceof Element ? target : document.querySelector(target); }
+        catch (e) { return Promise.reject(e); }
+
+        if (el instanceof App && el.#rendered) return Promise.resolve(el);
+        if (signal?.aborted) return Promise.reject(signal.reason);
+        if (!(target instanceof Element) && typeof target != 'string')
+            return Promise.reject(new TypeError('App.ready(): нужен элемент или CSS-селектор'));
+
+        return new Promise((resolve, reject) => {
+            let entry = { target, resolve };
+            App.#waiting.add(entry);
+            signal?.addEventListener('abort', () => { App.#waiting.delete(entry); reject(signal.reason); }, { once: true });
+        });
+    }
+
+    static #settle(app) {
+        for (let entry of App.#waiting)
+            if (entry.target === app || typeof entry.target == 'string' && app.matches(entry.target)) {
+                App.#waiting.delete(entry);
+                entry.resolve(app);
+            }
     }
 
     // Исходный объект под реактивной обёрткой. Вложенные значения не трогает.
@@ -92,8 +125,13 @@ export default class App extends HTMLElement {
             ...Object.getOwnPropertyDescriptors(baseConfig),
             ...Object.getOwnPropertyDescriptors(options)
         });
-        if (baseConfig.events || options.events)
-            merged.events = { ...baseConfig.events, ...options.events };
+        // Обработчик с тем же именем не вытесняет базовый, а вызывается после него: иначе
+        // App.extend('form', { events: { rendered } }) снимал бы логику самой формы.
+        if (baseConfig.events || options.events) {
+            merged.events = { ...baseConfig.events };
+            for (let [name, handler] of Object.entries(options.events ?? {}))
+                merged.events[name] = chain(merged.events[name], handler);
+        }
         if (baseConfig.helpers || options.helpers)
             merged.helpers = { ...baseConfig.helpers, ...options.helpers };
         return App.create(merged);
@@ -254,6 +292,7 @@ export default class App extends HTMLElement {
             this.#rendered = true;
             this.setAttribute('ready', '');
             this.dispatchEvent('rendered');
+            App.#settle(this);
         });
     }
 

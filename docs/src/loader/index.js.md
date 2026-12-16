@@ -81,11 +81,12 @@ Lifecycle-хуки `before_init` / `on_init` / `before_load` / `on_failed` / `on
 | `load(urlOrParams)` | `this` | Запрос + вставка. `params` (кроме `mode`) уходят в `Core.fetch`. Строка = `{ url }` |
 | `abort()` | `this` | Прервать текущий запрос |
 | `refresh()` | `this` | Найти контейнер заново по `target`: прежний перерисовал App, Vue и т. п. Загрузка идёт в контейнер, найденный последним |
-| `clone(params)` | `Loader` | Новый инстанс с унаследованными параметрами (`formats` сливается поверхностно) |
+| `clone(params)` | `Loader` | Новый инстанс с унаследованными параметрами, переданные сливаются [глубоко](../../README.md#параметры-откуда-берутся-и-как-сливаются): `formats` - по типу и по параметру внутри типа, хуки заменяются |
 | `loading` | `boolean` | Идёт ли запрос |
 | `params` | `object` | Текущие не-функциональные параметры (без `formats`) |
 | `Loader.html` | `Element` | Хелпер: html-строка/tagged template → первый Element |
 | `Loader.find(el)` | `Loader` | Инстанс, владеющий элементом |
+| `Loader.ready(el \| selector)` | `Promise<Loader>` | Инстанс, когда он возьмёт контейнер: сразу или позже, см. [`ready`](../../README.md#экземпляр-по-элементу-find-и-ready) |
 
 `mode` в `load({ mode })` переопределяет и дефолт, и веточный `mode`. Остальные ключи
 (`url`, `method`, `data`, `headers`, `timeout`, …) идут в `Core.fetch`; фильтр/сортировка/

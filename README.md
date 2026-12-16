@@ -10,26 +10,36 @@ two flavours per module:
 - **IIFE / global** (`*.min.js`) — for a plain CDN `<script defer>` (exposes a
   global named after the module). Self-contained: imported modules are inlined.
 
-| Module                | Global / element    | Notes                                            |
-| --------------------- | ------------------- | ------------------------------------------------ |
-| `modal`               | `window.Modal`      | Modal windows.                                   |
-| `typograf`            | `window.Typograf`   | Неразрывные пробелы: предлоги, частицы, числа, последнее слово; свои правила, `overrides` по селектору. |
-| `cookie`              | `window.Cookie`     | Cookie helpers (JSON for non-strings).           |
-| `core`                | `window.Core`       | Utilities (`merge`, `getRandomChars`, `uuid`, `plural`, `escape`, `copy`, `download`, `fetch`). |
-| `observer`            | `window.Observer`   | Scroll animations: `[state]`, `--progress`, stagger, cross. |
-| `toggle`              | `window.Toggle`     | State toggler (accordions, switches, hover-menus).|
-| `select`              | `window.Select`     | Custom `<select>` dropdown (hooks, multiple, hover).|
-| `mask`                | `window.Mask`       | Input masks (телефон, дата, карта, ИНН, …).       |
-| `uploader`            | `window.Uploader`   | File uploader.                                   |
-| `validator`           | `window.Validator`  | Field validation (`[state]`, `setCustomValidity`, hooks).|
-| `st_button_widget`    | `window.st_button_widget`| Floating button widget.                     |
-| `st_links_widget`     | `window.st_links_widget`| Links widget.                                |
-| `loader`              | `window.Loader`     | Ajax list loader (cards: подгрузка/фильтр/сортировка) via `Core.fetch`. |
-| `app`                 | `window.App`, `<st-app>` | **Web Component** — registers `<st-app>` on load. |
-| `route`               | `window.Route`      | URL reactions; SPA mode (`history` / `hash`).    |
-| `app/form`            | `window.Form`       | Form app **config object** — register with `App.create(form)`; `app` is not bundled. |
-| `app/datepicker`      | `window.Datepicker` | Calendar app **config object** (masked `ДД.ММ.ГГГГ` field, range, `min`/`max`, inline) — `App.create(datepicker)`; bundles `mask`, not `app`. |
-| `shape`               | `window.Shape`      | Shapes from Figma paths (corners keep their size, edges stretch): SVG background + `clip-path`, per-breakpoint variants. |
+## Что в пакете
+
+Прежде чем писать свой компонент, проверьте таблицу: вкладки, аккордеон, маска телефона, окно с
+результатом уже есть. Ссылка в первом столбце ведёт на документацию модуля.
+
+| Модуль (глобал) | Что делает | Когда брать |
+|---|---|---|
+| [`toggle`](docs/src/toggle/index.js.md) (`Toggle`) | Переключает `state` у кнопки и её панелей; группы, клавиатура, якорь в URL, индикатор | **Вкладки, аккордеон**, спойлер, "показать ещё", переключатель, hover-меню. Рецепты - [вкладки](docs/src/toggle/index.js.md#рецепт-вкладки), [аккордеон](docs/src/toggle/index.js.md#рецепт-аккордеон) |
+| [`modal`](docs/src/modal/index.js.md) (`Modal`) | Окно поверх страницы: оверлей, фокус, Esc, `open()` с результатом | Попап, подтверждение, форма в окне, уведомление без блокировки |
+| [`select`](docs/src/select/index.js.md) (`Select`) | Своя разметка поверх нативного `<select>` | Выпадающий список в стиле макета, в том числе `multiple` |
+| [`mask`](docs/src/mask/index.js.md) (`Mask`) | Маска ввода с группами и проверкой полноты | Телефон, дата, карта, IBAN, любые шаблоны полей |
+| [`validator`](docs/src/validator/index.js.md) (`Validator`) | Проверка поля: `[state]`, `setCustomValidity`, свои правила | Ошибки полей формы без своей логики |
+| [`uploader`](docs/src/uploader/index.js.md) (`Uploader`) | Зона перетаскивания, список файлов, лимиты | Загрузка файлов в форме |
+| [`app`](docs/src/app/index.js.md) (`App`, `<st-app>`) | Реактивный Web Component: `{{ }}`, `#if`, `#for`, события | Интерактивный блок с данными: калькулятор, фильтр, корзина |
+| [`app/form`](docs/src/app/form/index.js.md) (`Form`) | Конфиг формы для `App.create`: отправка, валидация, ответы | AJAX-форма |
+| [`app/datepicker`](docs/src/app/datepicker/index.js.md) (`Datepicker`) | Конфиг календаря для `App.create`: поле `ДД.ММ.ГГГГ`, диапазон, `min`/`max` | Выбор даты или периода |
+| [`loader`](docs/src/loader/index.js.md) (`Loader`) | Подгрузка списка через `Core.fetch` | "Показать ещё", фильтр и сортировка карточек |
+| [`route`](docs/src/route/index.js.md) (`Route`) | Реакции на URL, режим SPA (`history` / `hash`) | Код под конкретные адреса, переходы без перезагрузки |
+| [`observer`](docs/src/observer/index.js.md) (`Observer`) | `[state]` и `--progress` при прокрутке, stagger | Анимации появления и прогресс прокрутки |
+| [`typograf`](docs/src/typograf/index.js.md) (`Typograf`) | Неразрывные пробелы: предлоги, числа, последнее слово | Тексты из CMS и макета без висячих предлогов |
+| [`shape`](docs/src/shape/index.js.md) (`Shape`) | Фигуры по путям из Figma: углы сохраняют размер, стороны тянутся | Карточки и кнопки нестандартной формы |
+| [`cookie`](docs/src/cookie/index.js.md) (`Cookie`) | Чтение и запись cookie, JSON для не-строк | Согласие на cookie, мелкие настройки посетителя |
+| [`merge`](docs/src/core/index.js.md#coredeepmergeconfigs) (`deepMerge`) | `deepMerge(...configs)`: объекты вглубь, массивы целиком, обработчики `on` по очереди, `undefined` не перебивает | Собрать параметры из дефолтов, JSON в разметке и кода - для модулей пакета и сторонних библиотек (Swiper). `import { deepMerge } from '@cat-of-summer/st-script/merge'` |
+| [`core`](docs/src/core/index.js.md) (`Core`) | `deepMerge`, `fetch`, `copy`, `download`, `plural`, `escape`, `uuid` | AJAX и мелкие утилиты; `Core.deepMerge` и `Core.merge` - то же, что модуль `merge` |
+| `st_button_widget`, `st_links_widget` | Плавающая кнопка и плавающий блок иконок-ссылок с условием появления | Кнопка "наверх", ссылки на мессенджеры и соцсети |
+
+**Общее для модулей с элементами.** `X.find(el)` - экземпляр, который уже взял элемент;
+`await X.ready(el | селектор)` - дождаться, пока его возьмут (например, обёртка шаблона создаст
+компонент позже); `refresh()` и `destroy()` - для перерисованной разметки; `clone(params)` сливает
+параметры глубоко, как `Core.deepMerge`. Подробности - [docs/README.md](docs/README.md).
 
 Документация по каждому модулю — `docs/src/<module>/index.js.md`, например
 [`docs/src/app/index.js.md`](docs/src/app/index.js.md): директивы шаблона, `watch()` (в том

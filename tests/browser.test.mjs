@@ -2685,6 +2685,127 @@ await test('App teardown: событие при уходе, календарь �
     await page.close();
 });
 
+// ---------------------------------------------------------------------------
+// clone(): глубокое слияние параметров, ready(): экземпляр по элементу
+// ---------------------------------------------------------------------------
+
+await test('clone(): вложенные объекты сливаются вглубь, массивы и хуки заменяются', async () => {
+    let page = await open(`<input id="m1" mask="{dd:00}.{mm:00}"><input id="m2" mask="{dd:00}.{mm:00}">
+        <p id="t1">в доме</p><p id="t2">в доме</p><div id="s1"></div><div id="s2"></div>
+        <button id="g1" trigger></button><button id="g2" trigger></button>`, ['mask', 'typograf', 'shape', 'toggle', 'validator']);
+    let result = await page.evaluate(() => {
+        let mask = new Mask({ target: '#m1', groups: { dd: { min: 1, max: 31 }, mm: { min: 1, max: 12 } } });
+        let mask2 = mask.clone({ target: '#m2', groups: { dd: { max: 30 } } });
+        let mask3 = mask.clone({ target: [], mask: '00' });
+
+        let typo = new Typograf({ target: '#t1', overrides: { '.a': { words: false }, '.b': false } });
+        let typo2 = typo.clone({ target: '#t2', overrides: { '.a': { dash: false } } });
+
+        let shape = new Shape({ target: '#s1' });
+        let shape2 = shape.clone({ target: '#s2', breakpoints: { tablet: 900 } });
+
+        let calls = [];
+        let toggle = new Toggle({ trigger: '#g1', duration: 0.1, on_init: () => calls.push('base') });
+        let toggle2 = toggle.clone({ trigger: '#g2', duration: undefined, on_init: () => calls.push('copy') });
+
+        let validator = new Validator({ target: [], events: ['input', 'blur'] });
+        let validator2 = validator.clone({ events: ['change'] });
+
+        return [
+            mask2.params.groups, mask.params.groups.dd, mask3.params.mask,
+            typo2.params.overrides,
+            shape2.params.breakpoints,
+            toggle2.params.duration, calls, toggle2.params.parent === toggle,
+            validator2.params.events,
+        ];
+    });
+    eq(result, [
+        { dd: { min: 1, max: 30 }, mm: { min: 1, max: 12 } }, { min: 1, max: 31 }, '00',
+        { '.a': { words: false, dash: false }, '.b': false },
+        { tablet: 900 },
+        0.1, ['base', 'copy'], true,
+        ['change'],
+    ], 'clone: groups и overrides по ключам, mask и breakpoints целиком, хук заменяется, undefined не перебивает');
+    eq(page.errors, [], 'clone: без ошибок');
+    await page.close();
+});
+
+await test('Loader.clone(): formats сливаются по типу и параметру', async () => {
+    let page = await open(`<div id="list"></div><div id="list2"></div>`, ['loader']);
+    let result = await page.evaluate(() => {
+        let loader = new Loader({ target: '#list', formats: { json: { source: 'items', mode: 'replace' } } });
+        let copy = loader.clone({ target: '#list2', formats: { json: { mode: 'prepend' }, html: { source: '.card' } } });
+        return [copy.target.id, copy.params.parent === loader];
+    });
+    eq(result, ['list2', true], 'Loader.clone: новый контейнер, parent');
+    await page.close();
+});
+
+await test('ready(): экземпляр по элементу и селектору — сразу или после создания', async () => {
+    let page = await open(`<button id="a" trigger></button><button id="b" trigger></button><div id="promo">Окно</div>`, ['toggle', 'modal']);
+    let result = await page.evaluate(async () => {
+        let out = [];
+        // Ждём до создания: селектором и элементом.
+        let early = Toggle.ready('#a');
+        let byElement = Toggle.ready(document.querySelector('#b'));
+        let modal = Modal.ready('#promo');
+        await new Promise(r => setTimeout(r, 20));
+
+        let toggle = new Toggle({ trigger: '#a, #b' });
+        out.push((await early) === toggle, (await byElement) === toggle);
+        // Уже взятый — сразу; селектор, совпадающий с несколькими, — по первому совпадению.
+        out.push((await Toggle.ready('[trigger]')) === toggle);
+
+        let m = new Modal({ content: '#promo' });
+        out.push((await modal) === m, Modal.find('#promo') === m);
+
+        // Экземпляр другого класса не подходит: Toggle.ready не разрешается окном.
+        let other = await Promise.race([Toggle.ready('#promo').then(() => 'resolved'), new Promise(r => setTimeout(() => r('pending'), 50))]);
+        out.push(other);
+
+        // Отмена ожидания и неверный селектор.
+        let controller = new AbortController();
+        let aborted = Toggle.ready('#later', { signal: controller.signal }).catch(e => e.name);
+        controller.abort();
+        out.push(await aborted);
+        out.push(await Toggle.ready('[[bad').catch(e => e.name));
+        out.push(await Toggle.ready(42).catch(e => e.name));
+        return out;
+    });
+    eq(result, [true, true, true, true, true, 'pending', 'AbortError', 'SyntaxError', 'TypeError'], 'ready: сразу, позже, класс, отмена, ошибки');
+    eq(page.errors, [], 'ready: без ошибок');
+    await page.close();
+});
+
+await test('ready(): элемент, отрисованный позже и взятый в refresh()', async () => {
+    let page = await open(`<nav id="tabs"></nav>`, ['toggle']);
+    let result = await page.evaluate(async () => {
+        let toggle = new Toggle({ trigger: () => document.querySelectorAll('#tabs [trigger]'), group: 'radio' });
+        let waiting = Toggle.ready('#tabs [trigger]');
+        document.querySelector('#tabs').innerHTML = '<button trigger>1</button>';
+        toggle.refresh();
+        return (await waiting) === toggle;
+    });
+    eq(result, true, 'ready: триггер из refresh() разрешает ожидание');
+    await page.close();
+});
+
+await test('App.ready() и App.extend: обработчики events с одним именем не теряются', async () => {
+    let page = await open(`<st-app app="child" id="c"></st-app>`);
+    let result = await page.evaluate(async () => {
+        let calls = [];
+        let early = App.ready('#c');
+        App.create({ app: 'base', n: 1, template: '<b>{{ n }}</b>', events: { rendered() { calls.push('base:' + this.n); } } });
+        App.extend('base', { app: 'child', n: 2, events: { rendered() { calls.push('child:' + this.n); }, updated() {} } });
+        let el = await early;
+        let again = await App.ready(el);
+        return [el.id, again === el, el.hasAttribute('ready'), el.textContent, calls];
+    });
+    eq(result, ['c', true, true, '2', ['base:2', 'child:2']], 'App.ready ждёт отрисовки, extend вызывает базовый и свой rendered');
+    eq(page.errors, [], 'App.ready: без ошибок');
+    await page.close();
+});
+
 await browser.close();
 
 console.log(`${passed} passed, ${failed} failed`);

@@ -23,6 +23,21 @@ eq(imports('app/datepicker.esm.min.js'), ['../mask.esm.min.js'], 'app/datepicker
 eq(imports('app/form.esm.min.js'), ['../core.esm.min.js'], 'app/form импортирует core');
 eq(imports('loader.esm.min.js'), ['./core.esm.min.js'], 'путь от модуля верхнего уровня');
 eq(imports('mask.esm.min.js'), [], 'модуль без зависимостей — без импортов');
+eq(imports('merge.esm.min.js'), [], 'merge — без импортов');
+
+{
+    const url = file => path.join(dist, file).replace(/\\/g, '/').replace(/^(?=[A-Za-z]:)/, 'file:///');
+    const merge = await import(url('merge.esm.min.js'));
+    const core = await import(url('core.esm.min.js'));
+    eq([typeof merge.deepMerge, merge.default === merge.deepMerge, typeof core.deepMerge, core.default.deepMerge === core.deepMerge],
+        ['function', true, 'function', true], 'deepMerge: экспорт merge (default и именованный) и core (именованный и Core.deepMerge)');
+    eq(merge.deepMerge({ a: { b: 1 } }, { a: { c: 2 } }), { a: { b: 1, c: 2 } }, 'deepMerge из dist сливает вглубь');
+    // IIFE: глобальная функция deepMerge и Core.deepMerge.
+    const { runInNewContext } = await import('vm');
+    const ctx = {};
+    runInNewContext(read('merge.min.js') + read('core.min.js') + ';globalThis.out = JSON.stringify([typeof deepMerge, Core.deepMerge({ a: { b: 1 } }, { a: { c: 2 } })])', ctx);
+    eq(ctx.out, JSON.stringify(['function', { a: { b: 1, c: 2 } }]), 'IIFE: window.deepMerge и Core.deepMerge');
+}
 
 eq(read('app/datepicker.min.js').includes('insertReplacementText'), true, 'IIFE app/datepicker — с Mask внутри');
 eq(/from"\./.test(read('app/datepicker.min.js')), false, 'IIFE — без импортов');

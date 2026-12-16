@@ -1,4 +1,5 @@
-import { closestInPath, disown, element, elements, find, own } from '../_traits/hasInstanceSymbol.js';
+import { closestInPath, disown, element, elements, find, own, ready } from '../_traits/hasInstanceSymbol.js';
+import { deepMerge } from '../_traits/merge.js';
 
 export default class Modal {
     modal;
@@ -33,6 +34,9 @@ export default class Modal {
     #triggers = new WeakSet();
 
     static find = find;
+
+    // Дождаться экземпляра на элементе: Promise, который разрешится, когда Modal возьмёт элемент.
+    static ready = (target, options) => ready(target, Modal, options);
 
     // Открытые окна в порядке открытия: Esc закрывает только верхнее.
     static #open = [];
@@ -73,13 +77,9 @@ export default class Modal {
         let content = this.content.cloneNode(true);
         content.id = params.id ?? (content.id || 'modal').replace(/#+$/, '') + (params.suffix ?? '_copy');
 
-        return new Modal({
-            ...this.#params,
-            ...this.#methods,
-            content,
-            ...params,
-            parent: this
-        });
+        // Параметры исходного экземпляра, поверх — переданные: обычные объекты сливаются вглубь,
+        // массивы, элементы и хуки заменяются, undefined не перебивает (см. _traits/merge.js).
+        return new Modal(deepMerge(this.#params, this.#methods, { content }, params, { parent: this }));
     }
 
     constructor(params) {

@@ -218,5 +218,106 @@ eq([0, 1, 2, 5, 11, 21, 22, 112, 1001, -3].map(n => Core.plural(n, 'файл', '
 eq(Core.escape(`<a href="x">'&'</a>`), '&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;', 'escape: все пять символов');
 eq(Core.escape(null), '', 'escape: null → пустая строка');
 
+// ---------------------------------------------------------------------------
+// deepMerge — слияние конфигов
+// ---------------------------------------------------------------------------
+
+{
+    const { deepMerge } = await import('../src/core/index.js');
+    eq(Core.deepMerge === deepMerge, true, 'deepMerge: Core.deepMerge и именованный экспорт — одна функция');
+
+    // Обычные объекты — вглубь: breakpoints из JSON не теряются от breakpoints из кода.
+    const json = { loop: true, breakpoints: { 768: { slidesPerView: 2, spaceBetween: 16 }, 1280: { slidesPerView: 4 } } };
+    const code = { breakpoints: { 768: { slidesPerView: 3 } } };
+    eq(deepMerge(json, code), { loop: true, breakpoints: { 768: { slidesPerView: 3, spaceBetween: 16 }, 1280: { slidesPerView: 4 } } },
+        'deepMerge: вложенные объекты сливаются по ключам');
+
+    // Массивы и не-plain значения заменяются целиком.
+    eq(deepMerge({ events: ['input', 'blur'] }, { events: ['change'] }), { events: ['change'] }, 'deepMerge: массив заменяется, а не сливается по индексу');
+    class Point { constructor(x) { this.x = x; } }
+    const p = new Point(2);
+    eq(deepMerge({ at: { x: 1, y: 1 } }, { at: p }).at === p, true, 'deepMerge: экземпляр класса берётся как есть');
+    eq(deepMerge({ at: p }, { at: { y: 3 } }).at, { y: 3 }, 'deepMerge: объект поверх экземпляра не сливается с ним');
+    const date = new Date(0);
+    eq(deepMerge({ d: { a: 1 } }, { d: date }).d === date, true, 'deepMerge: Date заменяет');
+    eq(deepMerge({ a: { b: 1 } }, { a: null }), { a: null }, 'deepMerge: null заменяет');
+    eq(deepMerge({ a: 1, b: { c: 2 } }, { a: undefined, b: { c: undefined } }), { a: 1, b: { c: 2 } }, 'deepMerge: undefined не перебивает');
+    eq(deepMerge({ a: 1 }, null, undefined, { b: 2 }), { a: 1, b: 2 }, 'deepMerge: null и undefined среди источников пропускаются');
+    eq(deepMerge(Object.assign(Object.create(null), { a: { b: 1 } }), { a: { c: 2 } }), { a: { b: 1, c: 2 } }, 'deepMerge: Object.create(null) — обычный объект');
+
+    // Источники не меняются, вложенные объекты результата — новые.
+    const base = { a: { b: 1 } }, over = { a: { c: 2 } };
+    const merged = deepMerge(base, over);
+    eq([base, over], [{ a: { b: 1 } }, { a: { c: 2 } }], 'deepMerge: источники не меняются');
+    eq(merged.a !== base.a && merged.a !== over.a, true, 'deepMerge: вложенный объект результата — новый');
+    eq(deepMerge(base).a !== base.a, true, 'deepMerge: один источник — глубокая копия обычных объектов');
+
+    // Функции: вне `on` заменяются, под `on` вызываются по очереди.
+    const calls = [];
+    const one = () => calls.push('one'), two = () => calls.push('two');
+    deepMerge({ render: one }, { render: two }).render();
+    eq(calls.splice(0), ['two'], 'deepMerge: функция вне on заменяется');
+
+    const ctx = { name: 'swiper' };
+    const handlers = deepMerge(
+        { on: { init(s) { calls.push(`a:${this.name}:${s}`); }, resize: one } },
+        { on: { init(s) { calls.push(`b:${this.name}:${s}`); } } },
+        { on: { init(s) { calls.push(`c:${this.name}:${s}`); } } },
+    ).on;
+    handlers.init.call(ctx, 1);
+    handlers.resize();
+    eq(calls.splice(0), ['a:swiper:1', 'b:swiper:1', 'c:swiper:1', 'one'], 'deepMerge: обработчики on — по очереди, this и аргументы общие');
+    const nested = deepMerge({ thumbs: { on: { init: one } } }, { thumbs: { on: { init: two } } });
+    nested.thumbs.on.init();
+    eq(calls.splice(0), ['one', 'two'], 'deepMerge: on на любой глубине');
+    eq(deepMerge({ on: { init: one } }, { on: { init: 'x' } }).on.init, 'x', 'deepMerge: не функция под on заменяет обработчик');
+
+    // Результат цепочки — от позднего обработчика, как при замене.
+    eq(deepMerge({ on: { b: () => 1 } }, { on: { b: () => 2 } }).on.b(), 2, 'deepMerge: результат позднего обработчика');
+    eq(deepMerge({ on: { b: () => false } }, { on: { b: () => {} } }).on.b(), undefined, 'deepMerge: результат позднего, даже undefined');
+
+    // Хуки вне on заменяются: их возврат значим (return false в before_*).
+    eq(deepMerge({ before_show: () => false, handle_exception: one }, { before_show: () => true }).before_show(), true, 'deepMerge: before_show заменяется, не сцепляется');
+
+    // Геттеры переносятся геттерами и не вычисляются при слиянии.
+    let reads = 0, state = { n: 1 };
+    const live = deepMerge({ n: 0, box: { a: 1 } }, { get n() { reads++; return state.n; } }, { get box() { reads++; return { b: 2 }; } }, { x: 1 });
+    eq([reads, typeof Object.getOwnPropertyDescriptor(live, 'n').get], [0, 'function'], 'deepMerge: геттер не вычисляется и остаётся геттером');
+    state.n = 5;
+    eq([live.n, live.box], [5, { b: 2 }], 'deepMerge: геттер живой, объект-геттер не сливается с прежним');
+    eq(deepMerge(live, { n: 7 }).n, 7, 'deepMerge: значение поверх геттера заменяет его');
+    eq(deepMerge({ n: { a: 1 } }, { get n() { return 1; } }, { n: { b: 2 } }).n, { b: 2 }, 'deepMerge: объект поверх геттера геттер не вычисляет');
+
+    // Замороженный источник: свойства результата записываемые.
+    const frozen = deepMerge(Object.freeze({ a: 1, b: Object.freeze({ c: 1 }) }));
+    frozen.a = 2; frozen.b.c = 3;
+    eq(frozen, { a: 2, b: { c: 3 } }, 'deepMerge: результат из замороженного источника записываемый');
+    eq(deepMerge([1, 2], { a: 1 }), { a: 1 }, 'deepMerge: массив как источник пропускается');
+
+    // Булево и объект заменяют друг друга целиком (autoplay: false / { delay }).
+    eq(deepMerge({ autoplay: false }, { autoplay: { delay: 1 } }).autoplay, { delay: 1 }, 'deepMerge: объект поверх false');
+    eq(deepMerge({ autoplay: { delay: 1 } }, { autoplay: false }).autoplay, false, 'deepMerge: false поверх объекта');
+    eq('loop' in deepMerge({}, { loop: undefined }), false, 'deepMerge: undefined не создаёт ключ');
+    const map = new Map([[1, 2]]);
+    eq(deepMerge({ m: { a: 1 } }, { m: map }).m === map, true, 'deepMerge: Map заменяет');
+
+    // __proto__, constructor, prototype из JSON не попадают в результат и не меняют прототип.
+    const polluted = deepMerge({}, JSON.parse('{"__proto__": {"hacked": true}, "constructor": {"prototype": {"hacked": true}}, "prototype": 1, "a": {"__proto__": {"x": 1}}}'));
+    eq([polluted.hacked, ({}).hacked, Object.getPrototypeOf(polluted) === Object.prototype, Object.keys(polluted), Object.getPrototypeOf(polluted.a) === Object.prototype],
+        [undefined, undefined, true, ['a'], true], 'deepMerge: __proto__, constructor и prototype пропускаются на любой глубине');
+    // Унаследованное свойство результата не считается прежним значением.
+    eq(typeof deepMerge({ on: { toString: () => 'x' } }).on.toString, 'function', 'deepMerge: on.toString — свой обработчик');
+    eq(deepMerge({}, { on: { toString: () => 'x' } }).on.toString(), 'x', 'deepMerge: под on не сцепляется с Object.prototype');
+
+    // Отдельный модуль merge отдаёт ту же функцию.
+    const { default: mergeDefault, deepMerge: mergeNamed } = await import('../src/merge/index.js');
+    eq([mergeDefault === deepMerge, mergeNamed === deepMerge], [true, true], 'deepMerge: модуль merge — та же функция');
+
+    // Core.merge — прежнее имя той же функции: массивы заменяются, функции вне on не компонуются.
+    eq(Core.merge === deepMerge, true, 'merge: Core.merge === deepMerge');
+    eq(Core.merge({ a: [1, 2, 3] }, { a: [9] }), { a: [9] }, 'merge: массив заменяется целиком');
+    eq(Core.merge({ f: () => ({ a: 1 }) }, { f: () => ({ b: 2 }) }).f(), { b: 2 }, 'merge: функции вне on заменяются, а не компонуются');
+}
+
 console.log(`core: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

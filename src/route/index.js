@@ -1,4 +1,5 @@
 import { closestInPath } from '../_traits/hasInstanceSymbol.js';
+import { deepMerge } from '../_traits/merge.js';
 
 export default class Route {
 
@@ -20,12 +21,9 @@ export default class Route {
     #url = '';
 
     clone(params) {
-        return new Route({
-            ...this.#params,
-            ...this.#methods,
-            ...params,
-            parent: this
-        });
+        // Параметры исходного экземпляра, поверх — переданные: обычные объекты сливаются вглубь,
+        // массивы, элементы и хуки заменяются, undefined не перебивает (см. _traits/merge.js).
+        return new Route(deepMerge(this.#params, this.#methods, params, { parent: this }));
     }
 
     constructor(params) {

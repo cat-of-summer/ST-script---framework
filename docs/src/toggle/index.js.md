@@ -2,6 +2,8 @@
 
 ## Содержание
 
+- [Рецепты: вкладки и аккордеон](#рецепты-вкладки-и-аккордеон) - [вкладки](#рецепт-вкладки), [вложенные вкладки](#рецепт-вложенные-вкладки), [аккордеон](#рецепт-аккордеон)
+
 1. [Описание](#1-описание)
 2. [Модель: триггеры и цели](#2-модель-триггеры-и-цели)
 3. [Машина состояний](#3-машина-состояний)
@@ -26,6 +28,10 @@
 `st_accordion` и достаточно общий, чтобы строить на нём аккордеоны, кнопки-переключатели,
 спойлеры, hover-меню и т.п.
 
+> [!tip] Вкладки и аккордеон - это Toggle
+> Свои писать не нужно: [вкладки](#рецепт-вкладки) (в том числе [вложенные](#рецепт-вложенные-вкладки))
+> и [аккордеон](#рецепт-аккордеон) - готовыми рецептами с клавиатурой и ARIA ниже.
+
 **Ключевые принципы:**
 
 - **Только состояние.** Класс лишь меняет атрибут `state` на триггере и целях и вызывает
@@ -39,6 +45,153 @@
   направления — состояние самого триггера. События триггера и целей раздельные и асинхронные —
   это позволяет комбинировать цепочки toggle-ров (цель одного может быть триггером другого).
 - **Нет зависимостей.** Чистый ES6-класс, экспортируется как ES-модуль.
+
+---
+
+## Рецепты: вкладки и аккордеон
+
+Свои вкладки и аккордеон писать не нужно: это `Toggle` с параметром `group`. Ниже - готовые
+разметка, CSS и вызов; живой пример - `examples/toggle.html`.
+
+| Задача | Параметры |
+|---|---|
+| Вкладки: открыта ровно одна | `group: 'radio'`, `keyboard: true` |
+| Аккордеон: открыта одна или ни одной | `group: true` |
+| Раскрывашки: открыто сколько угодно | без `group` |
+
+### Рецепт: вкладки
+
+```html
+<div id="product">
+    <div role="tablist" aria-label="О товаре">
+        <button role="tab" id="tab-about" trigger target="#panel-about" aria-controls="panel-about" state="active">Описание</button>
+        <button role="tab" id="tab-specs" trigger target="#panel-specs" aria-controls="panel-specs">Характеристики</button>
+        <button role="tab" id="tab-reviews" trigger target="#panel-reviews" aria-controls="panel-reviews">Отзывы</button>
+    </div>
+    <section role="tabpanel" id="panel-about" aria-labelledby="tab-about" tabindex="0" state="active">…</section>
+    <section role="tabpanel" id="panel-specs" aria-labelledby="tab-specs" tabindex="0">…</section>
+    <section role="tabpanel" id="panel-reviews" aria-labelledby="tab-reviews" tabindex="0">…</section>
+</div>
+```
+
+```css
+[role="tabpanel"]:not([state="active"], [state="activating"]) { display: none; }
+[role="tab"][state="active"], [role="tab"][state="activating"] { border-bottom: 2px solid currentColor; }
+```
+
+```js
+new Toggle({
+    trigger: '#product [role="tab"]',
+    group: 'radio',      // клик по открытой вкладке её не закрывает
+    keyboard: true,      // стрелки, Home, End, один Tab-стоп
+    anchor: 'target',    // по желанию: #panel-reviews в адресе открывает "Отзывы"
+});
+```
+
+- **Стартовая вкладка** - `state="active"` на кнопке и её панели. Без него ни одна не открыта:
+  откройте первую из кода (`tabs.activate('#tab-about')`) или поставьте атрибут.
+- **Доступность.** `Toggle` ведёт `aria-selected` у `role="tab"` (`"true"` у активной, `"false"` у
+  остальных) сразу при переключении, до конца анимации. `aria-controls`, `aria-labelledby` и роли
+  ставит разметка.
+- **Клавиатура** (`keyboard: true`): `←`/`→` переводят фокус на соседнюю вкладку и сразу её
+  открывают, по кругу; `Home`/`End` - к первой и последней; в Tab-обходе одна вкладка
+  (`tabindex="0"` у активной, `-1` у остальных), следующий Tab уводит в панель. Кнопки с
+  `disabled` или `aria-disabled="true"` и скрытые пропускаются. У ленты с
+  `aria-orientation="vertical"` работают `↑`/`↓`, в RTL `←`/`→` меняются местами. `Enter` и
+  `Space` - обычный клик по `<button>`. `tabindex="0"` у панели нужен, если в ней нет
+  фокусируемых элементов: иначе Tab из вкладок перескочит мимо содержимого.
+- **Индикатор** под активной вкладкой и прокрутка длинной ленты - параметры `indicator` и
+  `reveal`, раздел [13](#13-индикатор-и-прокрутка-табов).
+
+### Рецепт: вложенные вкладки
+
+Каждый уровень - **свой экземпляр** со своими триггерами: `group` и стрелки действуют внутри
+одного `Toggle`. Селектор внешнего уровня не должен захватывать вкладки внутренних - иначе клик
+по внутренней вкладке закроет внешнюю панель, в которой она лежит.
+
+```html
+<div id="catalog">
+    <div role="tablist" aria-label="Категории">
+        <button role="tab" trigger target="#cat-phones" state="active">Телефоны</button>
+        <button role="tab" trigger target="#cat-laptops">Ноутбуки</button>
+    </div>
+    <section role="tabpanel" id="cat-phones" state="active">
+        <div role="tablist" aria-label="Подборка">
+            <button role="tab" trigger target="#phones-new" state="active">Новинки</button>
+            <button role="tab" trigger target="#phones-sale">Скидки</button>
+        </div>
+        <div role="tabpanel" id="phones-new" state="active">…</div>
+        <div role="tabpanel" id="phones-sale">…</div>
+    </section>
+    <section role="tabpanel" id="cat-laptops">…</section>
+</div>
+```
+
+```js
+// внешний уровень: только вкладки прямого tablist
+new Toggle({ trigger: '#catalog > [role="tablist"] > [role="tab"]', group: 'radio', keyboard: true });
+
+// внутренние: по экземпляру на каждый tablist внутри панелей
+document.querySelectorAll('#catalog [role="tabpanel"] [role="tablist"]').forEach(list =>
+    new Toggle({ trigger: () => list.querySelectorAll(':scope > [role="tab"]'), group: 'radio', keyboard: true }));
+```
+
+- CSS из рецепта вкладок работает на любой глубине: правило по `[role="tabpanel"]` и `state`.
+- Внутренний уровень помнит выбор: при смене внешней вкладки `state` внутренних не меняется,
+  и при возврате открыта та же подборка.
+- Стрелки не перескакивают между уровнями: слушатель стоит на каждой вкладке, и экземпляр
+  обрабатывает только свои.
+- Индикатор во внутренней ленте, которая была скрыта, встаёт на место при показе панели сам
+  (`ResizeObserver`).
+- Вкладки, которые рисует `<st-app>` или Vue, передавайте функцией, как во внутреннем уровне, и
+  вызывайте `refresh()` после перерисовки.
+
+### Рецепт: аккордеон
+
+```html
+<div id="faq">
+    <h3><button id="faq-q1" trigger target="#faq-1" aria-expanded="false" aria-controls="faq-1">Сколько идёт доставка?</button></h3>
+    <div id="faq-1" role="region" aria-labelledby="faq-q1" content>
+        <div>По Словакии - 1-2 рабочих дня, Packeta или DPD.</div>
+    </div>
+    <h3><button id="faq-q2" trigger target="#faq-2" aria-expanded="false" aria-controls="faq-2">Можно вернуть товар?</button></h3>
+    <div id="faq-2" role="region" aria-labelledby="faq-q2" content>
+        <div>Да, в течение 14 дней без объяснения причин.</div>
+    </div>
+</div>
+```
+
+```css
+[content] {
+    display: grid;
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    transition: grid-template-rows .3s, visibility 0s linear .3s;
+}
+[content][state="active"], [content][state="activating"] {
+    grid-template-rows: 1fr;
+    visibility: visible;
+    transition: grid-template-rows .3s, visibility 0s;
+}
+[content] > * { min-height: 0; overflow: hidden; }
+```
+
+```js
+new Toggle({
+    trigger: '#faq [trigger]',
+    group: true,         // открытие пункта закрывает остальные, повторный клик закрывает текущий
+    duration: 0.3,       // = длительность transition в CSS
+});
+```
+
+- **Несколько открытых сразу** - без `group`. Открытый на старте пункт - `state="active"` и
+  `aria-expanded="true"` на кнопке, `state="active"` на панели.
+- **Доступность.** `aria-expanded` `Toggle` ведёт сам, если атрибут есть в разметке. Кнопка в
+  заголовке - `<button>`: `Enter` и `Space` работают без кода. `keyboard: true` аккордеону не
+  нужен: он оставляет в Tab-обходе одну кнопку, а заголовки аккордеона по WAI-ARIA доступны
+  Tab-ом все. `visibility: hidden` убирает ссылки свёрнутой панели из обхода.
+- Почему сетка `0fr`/`1fr`, а не `height`, и как раскрыть только низ карточки - раздел
+  [9](#9-css-анимация-через-атрибут-state).
 
 ---
 
@@ -214,7 +367,8 @@ tg.deactivate('#accordion [trigger]');   // на все совпадения
 #### `clone(params)`
 
 Создаёт новый экземпляр `Toggle` на основе текущего: параметры и хуки исходного экземпляра берутся
-за основу, переданный `params` их переопределяет, а в новый экземпляр добавляется ссылка на
+за основу, переданные сливаются с ними [глубоко](../../README.md#параметры-откуда-берутся-и-как-сливаются)
+(хуки и `trigger` заменяются, `undefined` не перебивает), а в новый экземпляр добавляется ссылка на
 оригинал через параметр `parent`.
 
 В отличие от `Modal.clone()`, DOM не клонируется — `Toggle` не владеет собственными элементами,
@@ -264,6 +418,20 @@ app.addEventListener('updated', () => tabs.refresh());
 const instance = Toggle.find(document.querySelector('[trigger]'));
 instance?.deactivate(someTrigger);
 ```
+
+### `Toggle.ready(element | selector, { signal }?)`
+
+`Promise` с экземпляром, которому принадлежит **триггер**: сразу, если он уже привязан, иначе -
+когда `new Toggle` или `refresh()` его привяжет. Нужен, когда группу создаёт другой код (обёртка
+шаблона, `<st-app>`), а странице нужен экземпляр.
+
+```js
+const tabs = await Toggle.ready('#product [role="tab"]');
+tabs.activate('#tab-reviews');
+```
+
+Контейнер группы и панели экземпляру не принадлежат: `Toggle.ready('#product')` не разрешится.
+Общие правила - в [docs/README.md](../../README.md#экземпляр-по-элементу-find-и-ready).
 
 ---
 
@@ -361,51 +529,9 @@ import Toggle from './toggle.js';
 new Toggle({ duration: 0.3 });   // trigger по умолчанию '[trigger]'
 ```
 
-### Аккордеон (`group: true`)
+### Аккордеон и вкладки
 
-```js
-new Toggle({
-    duration: 0.3,
-    trigger: '#accordion [trigger]',
-    group: true,          // открытие секции закрывает остальные, повторный клик закрывает текущую
-});
-```
-
-### Табы (`group: 'radio'`)
-
-```html
-<nav>
-    <button trigger target="#tab-1" state="active">Первый</button>
-    <button trigger target="#tab-2">Второй</button>
-</nav>
-<section id="tab-1" state="active">…</section>
-<section id="tab-2">…</section>
-```
-
-```js
-new Toggle({
-    trigger: 'nav [trigger]',
-    group: 'radio',       // клик по активному табу его не выключает
-    anchor: true,         // по желанию: активный таб в hash
-});
-```
-
-Стартовый таб задаётся атрибутом `state="active"` на триггере и его цели - `Toggle` не
-перезаписывает уже проставленный `state`.
-
-**Доступность.** У триггера с `role="tab"` `Toggle` сам ведёт `aria-selected` (`"true"` у
-активного, `"false"` у остальных), у триггера с атрибутом `aria-expanded` в разметке (аккордеон,
-раскрывающийся блок) - `aria-expanded`. Значения меняются сразу при переключении, до конца
-анимации. Стрелки и `tabindex` включает `keyboard: true`; без него `tabindex` не трогается, и все
-вкладки остаются в Tab-обходе.
-
-```html
-<nav role="tablist">
-    <button role="tab" trigger target="#tab-1" state="active">Первый</button>
-    <button role="tab" trigger target="#tab-2">Второй</button>
-</nav>
-<button aria-expanded="false" class="faq" target="#answer">Вопрос</button>
-```
+Готовые разметка, CSS и параметры - в разделе [Рецепты](#рецепты-вкладки-и-аккордеон): [вкладки](#рецепт-вкладки) с клавиатурой и якорем, [вложенные вкладки](#рецепт-вложенные-вкладки), [аккордеон](#рецепт-аккордеон).
 
 ### Кнопка-переключатель (без целей)
 

@@ -1,23 +1,15 @@
+import { deepMerge } from '../_traits/merge.js';
+
+export { deepMerge };
+
 export default class Core {
-    
-    static merge(...objects) {
-        const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v)
-            && (Object.getPrototypeOf(v) ?? Object.prototype) === Object.prototype;
 
-        const merge = (a, b) => {
-            if (typeof a === 'function' && typeof b === 'function')
-                return (...args) => merge(a(...args), b(...args));
-            if (!((Array.isArray(a) && Array.isArray(b)) || (plain(a) && plain(b))))
-                return b;
+    // Слияние конфигов: обычные объекты — вглубь, массивы и прочее заменяются, undefined не
+    // перебивает, обработчики под ключом on вызываются по очереди. См. _traits/merge.js.
+    static deepMerge = deepMerge;
 
-            const result = Array.isArray(a) ? a.slice() : { ...a };
-            for (const [k, v] of Object.entries(b))
-                result[k] = k in result ? merge(result[k], v) : v;
-            return result;
-        };
-
-        return objects.reduce(merge, {});
-    }
+    // Прежнее имя той же функции. До 1.12 сливал массивы по индексу и компоновал функции.
+    static merge = deepMerge;
 
     static getRandomChars(params = {}) {
         params = {

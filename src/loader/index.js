@@ -1,4 +1,4 @@
-import { disown, elements, find, own } from '../_traits/hasInstanceSymbol.js';
+import { disown, elements, find, own, ready } from '../_traits/hasInstanceSymbol.js';
 import Core from '../core/index.js';
 
 export default class Loader {
@@ -6,6 +6,9 @@ export default class Loader {
     #request = null;
 
     static find = find;
+
+    // Дождаться экземпляра на элементе: Promise, который разрешится, когда Loader возьмёт элемент.
+    static ready = (target, options) => ready(target, Loader, options);
 
     // composable-хуки: при per-type оверрайде root → branch вызываются оба
     static HOOKS = ['before_load', 'on_load', 'before_paste', 'on_paste',
@@ -28,11 +31,9 @@ export default class Loader {
     html = Loader.html;
 
     clone(params = {}) {
-        return new Loader({
-            ...this.#config, ...params,
-            formats: { ...this.#config.formats, ...params.formats },
-            parent: this,
-        });
+        // Параметры исходного экземпляра, поверх — переданные: обычные объекты сливаются вглубь,
+        // массивы, элементы и хуки заменяются, undefined не перебивает (см. _traits/merge.js).
+        return new Loader(Core.deepMerge(this.#config, params, { parent: this }));
     }
 
     constructor(params) {

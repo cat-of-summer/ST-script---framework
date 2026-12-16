@@ -1,4 +1,5 @@
-import { element, elements, find, own, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { element, elements, find, own, ready, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { deepMerge } from '../_traits/merge.js';
 import { RULES, glue, text } from './_engine.js';
 
 const CALLBACKS = ['before_init', 'on_init', 'before_apply', 'on_apply'];
@@ -49,6 +50,9 @@ export default class Typograf {
 
     static find = find;
 
+    // Дождаться экземпляра на элементе: Promise, который разрешится, когда Typograf возьмёт элемент.
+    static ready = (target, options) => ready(target, Typograf, options);
+
     // Типографика строки без DOM: Typograf.text('в доме') → 'в доме'
     static text = (str, rules) => text(str, rules);
 
@@ -57,12 +61,9 @@ export default class Typograf {
     get elements() { return [...this.#states.keys()]; }
 
     clone(params = {}) {
-        return new Typograf({
-            ...this.#params, ...this.#methods, ...params,
-            rules: { ...this.#params.rules, ...params.rules },
-            overrides: { ...this.#params.overrides, ...params.overrides },
-            parent: this,
-        });
+        // Параметры исходного экземпляра, поверх — переданные: обычные объекты сливаются вглубь,
+        // массивы, элементы и хуки заменяются, undefined не перебивает (см. _traits/merge.js).
+        return new Typograf(deepMerge(this.#params, this.#methods, params, { parent: this }));
     }
 
     constructor(params) {

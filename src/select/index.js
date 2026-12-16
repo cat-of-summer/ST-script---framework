@@ -1,4 +1,5 @@
-import { disown, elements, expose, find, linked, own, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { disown, elements, expose, find, linked, own, ready, rescannable } from '../_traits/hasInstanceSymbol.js';
+import { deepMerge } from '../_traits/merge.js';
 
 
 export default class Select {
@@ -13,6 +14,9 @@ export default class Select {
     #listeners = new WeakMap();
 
     static find = find;
+
+    // Дождаться экземпляра на элементе: Promise, который разрешится, когда Select возьмёт элемент.
+    static ready = (target, options) => ready(target, Select, options);
 
     // Закрытый список не виден и не ловит клики. Вставляется один раз первым элементом <head>,
     // :where() держит специфичность на уровне тега: любое правило проекта его перекрывает.
@@ -38,12 +42,9 @@ export default class Select {
     }
 
     clone(params) {
-        return new Select({
-            ...this.#params,
-            ...this.#methods,
-            ...params,
-            parent: this
-        });
+        // Параметры исходного экземпляра, поверх — переданные: обычные объекты сливаются вглубь,
+        // массивы, элементы и хуки заменяются, undefined не перебивает (см. _traits/merge.js).
+        return new Select(deepMerge(this.#params, this.#methods, params, { parent: this }));
     }
 
     constructor(params) {
@@ -82,8 +83,10 @@ export default class Select {
 
         this.before_init(this.#params);
 
+        // Второй Select на том же <select> обернул бы его второй раз: такой пропускается.
         for (let select of elements(this.#params.target))
-            this.#build(select);
+            if (find(select) instanceof Select) console.warn('Select: элемент уже поднят другим Select — пропущен', select);
+            else this.#build(select);
 
         this.on_init(this.#params);
     }
