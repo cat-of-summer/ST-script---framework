@@ -9,7 +9,7 @@
 
 | Экспорт | Что делает |
 |---|---|
-| `RULES` | Правила по умолчанию: `{ words, particles, numbers, dash, abbr, initials, last_word }` — все `true`, порог `last_word_min: 0`, предел `max_chain: 14` и `lines: false` |
+| `RULES` | Правила по умолчанию: `{ words, particles, numbers, dash, abbr, initials, last_word }` — все `true`, порог `last_word_min: 0`, предел `max_chain: 14` и `lines: false`. Здесь же объявлены `optical` и `hanging` (`false`): движок их не читает, они для [выравнивания](index.js.md#оптическое-выравнивание) |
 | `glue(parts, rules, tail)` | Тексты подряд идущих текстовых узлов одного прогона → массив той же длины со склейками. `rules` накладываются поверх `RULES`; массив - по набору правил на часть. `tail: false` - прогон кончается не концом строки, `last_word` в нём не работает |
 | `text(str, rules)` | То же для одной строки: `glue([str], rules)[0]` |
 

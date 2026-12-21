@@ -29,7 +29,7 @@ two flavours per module:
 | [`loader`](docs/src/loader/index.js.md) (`Loader`) | Подгрузка списка через `Core.fetch` | "Показать ещё", фильтр и сортировка карточек |
 | [`route`](docs/src/route/index.js.md) (`Route`) | Реакции на URL, режим SPA (`history` / `hash`) | Код под конкретные адреса, переходы без перезагрузки |
 | [`observer`](docs/src/observer/index.js.md) (`Observer`) | `[state]` и `--progress` при прокрутке, stagger | Анимации появления и прогресс прокрутки |
-| [`typograf`](docs/src/typograf/index.js.md) (`Typograf`) | Неразрывные пробелы: предлоги, числа, последнее слово | Тексты из CMS и макета без висячих предлогов |
+| [`typograf`](docs/src/typograf/index.js.md) (`Typograf`) | Неразрывные пробелы: предлоги, числа, последнее слово. Оптическое выравнивание по контуру буквы | Тексты из CMS и макета без висячих предлогов |
 | [`shape`](docs/src/shape/index.js.md) (`Shape`) | Фигуры по путям из Figma: углы сохраняют размер, стороны тянутся | Карточки и кнопки нестандартной формы |
 | [`cookie`](docs/src/cookie/index.js.md) (`Cookie`) | Чтение и запись cookie, JSON для не-строк | Согласие на cookie, мелкие настройки посетителя |
 | [`merge`](docs/src/core/index.js.md#coredeepmergeconfigs) (`deepMerge`) | `deepMerge(...configs)`: объекты вглубь, массивы целиком, обработчики `on` по очереди, `undefined` не перебивает | Собрать параметры из дефолтов, JSON в разметке и кода - для модулей пакета и сторонних библиотек (Swiper). `import { deepMerge } from '@cat-of-summer/st-script/merge'` |

@@ -2421,6 +2421,134 @@ await test('Typograf: apply() для элемента внутри цели, tex
     await page.close();
 });
 
+// Видимый край текста: первый и последний столбец с краской в строке y..y+height снимка страницы.
+// Мерит то, что нарисовал браузер, а не то, что посчитал Typograf
+const edges = async (page, ...selectors) => {
+    let shot = (await page.screenshot()).toString('base64');
+    return page.evaluate(async ([shot, selectors]) => {
+        let img = new Image();
+        img.src = `data:image/png;base64,${shot}`;
+        await img.decode();
+        let canvas = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height });
+        let ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0);
+        return selectors.map(selector => {
+            let { top, height } = document.querySelector(selector).getBoundingClientRect();
+            let { data } = ctx.getImageData(0, Math.ceil(top), img.width, Math.floor(height));
+            let from = Infinity, to = -1;
+            for (let i = 0; i < data.length; i += 4)
+                if (data[i] < 128) { let x = i / 4 % img.width; from = Math.min(from, x); to = Math.max(to, x + 1); }
+            return [from, to];
+        });
+    }, [shot, selectors]);
+};
+const near = (actual, expected, label) => eq(Math.abs(actual - expected) <= 1 ? expected : actual, expected, label);
+const optical = `<style>body { margin: 0; font-family: sans-serif; background: #fff; color: #000 } main { width: 600px; margin-left: 50px } p { margin: 10px 0; line-height: 1.3 } .big { font-size: 120px } .small { font-size: 20px } .right { text-align: right }</style>`;
+
+await test('Typograf optical: видимые края букв на одной линии', async () => {
+    let page = await open(`${optical}<main><p id="a" class="small">Наши результаты</p><p id="b" class="big">Наши</p>
+        <p id="c" class="big" style="text-transform: uppercase"><span>о</span>да</p><p id="d" class="big right" style="letter-spacing: -.04em">ИН</p></main>`, ['typograf']);
+    let raw = await edges(page, '#a', '#b');
+    eq(raw[1][0] - raw[0][0] > 5, true, 'optical: без правила крупная буква стоит правее');
+    let boxes = await page.evaluate(() => {
+        let size = () => [...document.querySelectorAll('p')].map(p => { let s = getComputedStyle(p); return Math.round(p.offsetWidth + parseFloat(s.marginLeft) + parseFloat(s.marginRight)); });
+        let before = size();
+        window.typograf = new Typograf({ target: 'body', overrides: { p: { optical: true } } });
+        return [before, size()];
+    });
+    eq(boxes[1], boxes[0], 'optical: место блока не изменилось');
+    let [a, b, c, d] = await edges(page, '#a', '#b', '#c', '#d');
+    near(a[0], 50, 'optical: мелкая строка');
+    near(b[0], 50, 'optical: крупная строка');
+    near(c[0], 50, 'optical: text-transform и вложенный span');
+    near(d[1], 650, 'optical: правый край, letter-spacing');
+    let styles = await page.evaluate(() => { typograf.destroy(); return [...document.querySelectorAll('p')].map(p => p.getAttribute('style')?.split(':')[0] ?? null); });
+    eq(styles, [null, null, 'text-transform', 'letter-spacing'], 'optical: destroy() снимает сдвиг');
+    eq(page.errors, [], 'optical: без ошибок');
+    await page.close();
+});
+
+await test('Typograf optical: выключен по умолчанию, где включать - overrides и before_apply', async () => {
+    let page = await open(`${optical}<main class="big"><p>Н</p><p class="t">Н</p><p class="t off">Н</p><p data-optical>Н</p></main>`, ['typograf']);
+    let out = await page.evaluate(() => {
+        let state = () => [...document.querySelectorAll('p')].map(p => !!p.style.marginLeft);
+        let plain = new Typograf({ target: 'body' }), out = [state()];
+        plain.destroy();
+        new Typograf({ target: 'body', overrides: { '.t': { optical: true }, '.off': false }, before_apply(el, rules) { if (el.dataset.optical != null) rules.optical = true; } });
+        return [...out, state()];
+    });
+    eq(out, [[false, false, false, false], [false, true, false, true]], 'optical: где включён');
+    await page.close();
+});
+
+await test('Typograf optical: внутренний отступ, свои margin, чего не двигает', async () => {
+    let page = await open(`${optical}<style>.icon::before { content: "•" } i { display: inline-block; width: 9px; height: 9px }</style><main class="big">
+        <p id="pad" style="padding: 0 40px">Н</p><p id="margin" style="margin-left: 30px">Н</p>
+        <p class="no" style="text-align: center">Н</p><p class="no icon">Н</p><p class="no"><i></i>Н</p><p class="no"><span style="padding-left: 4px">Н</span></p>
+        <div class="no">Н<p class="no" style="direction: rtl">Н</p></div><p class="no" style="display: flex">Н</p><p class="no"><b typograf-skip>Н</b></p></main>`, ['typograf']);
+    let out = await page.evaluate(() => {
+        new Typograf({ target: 'body', rules: { optical: true } });
+        let left = (id, prop) => parseFloat(getComputedStyle(document.getElementById(id))[prop]);
+        return [left('pad', 'marginLeft'), left('pad', 'paddingLeft') < 40, left('pad', 'paddingRight') > 40, left('margin', 'marginLeft') < 30 && left('margin', 'marginLeft') > 0,
+            [...document.querySelectorAll('.no')].filter(el => /margin|padding|indent/.test(el.style.cssText)).length];
+    });
+    eq(out, [0, true, true, true, 0], 'optical: способ сдвига и исключения');
+    await page.close();
+});
+
+await test('Typograf optical: правки текста, разбивка на строки, смена ширины', async () => {
+    let page = await open(`${optical}<style>@media (max-width: 700px) { #t { margin-left: 20px } }</style><main><h2 id="t" class="big" style="margin-top: 0; margin-bottom: 0">Наши</h2></main>`, ['typograf']);
+    await page.evaluate(() => { window.t = document.querySelector('#t'); window.typograf = new Typograf({ target: 'body', rules: { optical: true } }); });
+    let left = () => page.evaluate(() => parseFloat(getComputedStyle(t).marginLeft));
+    let stem = await left();
+    eq(stem < -5, true, 'optical: исходный сдвиг');
+
+    await page.evaluate(() => { t.firstChild.data = 'Туда'; }); await tick(page);
+    eq(await left() > stem, true, 'optical: другая буква - другой сдвиг');
+
+    // так делает SplitText: текст заменён блоками-строками, у каждой свой сдвиг, у заголовка - нет
+    await page.evaluate(() => { t.innerHTML = '<div style="overflow: clip"><div id="l1">Наши</div></div><div style="overflow: clip"><div id="l2">Ода</div></div>'; }); await tick(page);
+    eq(await left(), 0, 'optical: разбитый заголовок сам не сдвинут');
+    let [l1, l2] = await edges(page, '#l1', '#l2');
+    near(l1[0], 50, 'optical: первая строка');
+    near(l2[0], 50, 'optical: вторая строка');
+
+    await page.evaluate(() => { t.textContent = 'Наши'; }); await tick(page);
+    eq(await left(), stem, 'optical: разбивка снята');
+    await page.setViewportSize({ width: 690, height: 600 });
+    await page.evaluate(([stem]) => until(() => Math.abs(parseFloat(getComputedStyle(t).marginLeft) - 20 - stem) < .5), [stem]);
+    near(await left(), 20 + stem, 'optical: margin из media-запроса');
+    eq(page.errors, [], 'optical: правки без ошибок');
+    await page.close();
+});
+
+await test('Typograf optical: transition: all не искажает замер', async () => {
+    let page = await open(`${optical}<main><p id="t" class="big" style="transition: all 5s">Н</p></main>`, ['typograf']);
+    let out = await page.evaluate(() => {
+        let typograf = new Typograf({ target: 'body', rules: { optical: true } }), t = document.querySelector('#t');
+        let read = () => [t.style.marginLeft, Math.round(parseFloat(getComputedStyle(t).marginLeft))];
+        let first = read();
+        for (let i = 0; i < 3; i++) typograf.refresh();
+        return [JSON.stringify(first) == JSON.stringify(read()), first[1] < -5, t.style.transition.includes('5s')];
+    });
+    eq(out, [true, true, true], 'optical: сдвиг сразу и не накапливается');
+    await page.close();
+});
+
+await test('Typograf hanging: кавычка висит, буква на линии', async () => {
+    let page = await open(`${optical}<main><p id="a" class="big">Наши</p><p id="b" class="big">«Наши»</p><p id="c" class="big">— Наши</p><p id="d" class="big">«Наши <i style="display: inline-block">x</i></p></main>`, ['typograf']);
+    let out = await page.evaluate(() => {
+        let glyph = (id, n) => { let r = document.createRange(), node = document.getElementById(id).firstChild; r.setStart(node, n); r.setEnd(node, n + 1); return Math.round(r.getBoundingClientRect().left); };
+        let typograf = new Typograf({ target: 'body', rules: { optical: true, hanging: true } });
+        let first = [glyph('a', 0) - glyph('b', 1), document.querySelector('#c').style.textIndent, document.querySelector('#d').style.textIndent];
+        typograf.destroy();
+        new Typograf({ target: 'body', rules: { optical: true, hanging: '—' } });
+        return [...first, Math.abs(glyph('a', 0) - glyph('c', 2)) <= 1, document.querySelector('#b').style.textIndent];
+    });
+    eq(out, [0, '', '', true, ''], 'hanging: кавычка и свой набор');
+    await page.close();
+});
+
 await test('Typograf и Observer: target функцией пересканируется в refresh()', async () => {
     let page = await open(`<div id="host"><p class="t">a</p></div>`, ['typograf', 'observer']);
     let result = await page.evaluate(() => {

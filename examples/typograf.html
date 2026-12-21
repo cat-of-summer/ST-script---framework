@@ -48,6 +48,9 @@
     pre { background: #f8f9fa; padding: 10px 12px; border-radius: 8px; overflow: auto; font-size: 14px; }
     [contenteditable] { outline: 1px dashed #1a73e8; border-radius: 6px; padding: 8px; }
     .pre-line { white-space: pre-line; }
+    .stack { border-left: 1px solid #d93025; }
+    .stack p { font-family: Arial, sans-serif; }
+    .stack .huge { font-size: 64px; line-height: 1.1; font-weight: 700; }
     .spacer { height: 250vh; display: grid; place-items: center; color: #9aa0a6; font-style: italic; }
     .log { font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; background: #202124; color: #e8eaed;
            border-radius: 8px; padding: 10px 12px; height: 150px; overflow: auto; }
@@ -126,6 +129,19 @@
       <p typograf class="quiet">Все правила в этом абзаце выключены, но <b class="loud">в этом теге и в нём</b> работают.</p></div>
     <div class="card"><h3>before_apply — lang="en"</h3>
       <p typograf lang="en">Page 5 of 10 — left as is.</p></div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <h2>Оптическое выравнивание</h2>
+  <p typograf>Красная линия - граница блока. Без правила крупная буква стоит правее мелкой, с правилом
+    <code>optical</code> на линии стоит контур обеих. С <code>hanging</code> кавычка уходит за край.</p>
+  <div class="grid" id="optical">
+    <div class="card"><h3>без правила</h3>
+      <div class="stack" typograf><p>Наши результаты</p><p class="huge">Наши</p></div></div>
+    <div class="card"><h3>optical: true</h3>
+      <div class="stack optical" typograf><p>Наши результаты</p><p class="huge">Наши</p></div></div>
+    <div class="card" style="padding-left: 48px"><h3>optical и hanging</h3>
+      <div class="stack optical hanging" typograf><p>Наши результаты</p><p class="huge">«Наши»</p></div></div>
   </div>
 
   <!-- ===================================================================== -->
@@ -238,7 +254,7 @@
         words: ['только'],
         brand: (left, right) => left == 'Gentle' && right == 'Mode' || undefined,
       },
-      overrides: { '.quiet': false, '.loud': true },
+      overrides: { '.quiet': false, '.loud': true, '.optical': { optical: true }, '.hanging': { hanging: true } },
       before_apply(el) { if (el.closest('[lang=en]')) return false; },
       on_apply(el) {
         applied++;

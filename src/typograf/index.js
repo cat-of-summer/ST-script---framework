@@ -1,6 +1,7 @@
 import { element, elements, find, own, ready, rescannable } from '../_traits/hasInstanceSymbol.js';
 import { deepMerge } from '../_traits/merge.js';
 import { RULES, glue, text } from './_engine.js';
+import { cased, first, forget, hanging, ink, last } from './_optical.js';
 
 const CALLBACKS = ['before_init', 'on_init', 'before_apply', 'on_apply'];
 
@@ -10,6 +11,8 @@ const OFF = Object.fromEntries(Object.keys(RULES).map(rule => [rule, false]));
 // Общие на все инстансы: исходный текст узла до первой правки и то, что записано последним
 const originals = new WeakMap();
 const written = new WeakMap();
+// Сдвинутые блоки: [свойство, что стояло в style до сдвига, что записали]
+const shifts = new WeakMap();
 
 // Склейка идёт сквозь элементы с display: inline / contents — их текст часть строки соседей.
 // Прочие — границы прогона; блочные к тому же заканчивают строку (там работает last_word)
@@ -35,6 +38,81 @@ const touches = (node, side) => {
     return false;
 };
 
+// Крайний слева (справа) текст строки, если до него в ней ничего нет. false - строку начинает не
+// текст: иконка, плашка с отступом, псевдоэлемент. undefined - внутри пусто
+function edge(el, side) {
+    let left = side == 'left', Side = left ? 'Left' : 'Right';
+    let away = style => style.display == 'none' || /^(absolute|fixed)$/.test(style.position);
+
+    let pseudo = getComputedStyle(el, left ? '::before' : '::after');
+    if (!/^(none|normal|)$/.test(pseudo.content) && !away(pseudo)) return false;
+
+    for (let node = left ? el.firstChild : el.lastChild; node; node = left ? node.nextSibling : node.previousSibling) {
+        if (node.nodeType == Node.TEXT_NODE) {
+            if (/[^ \t\r\n\f]/.test(node.nodeValue)) return node;
+            continue;
+        }
+        if (node.nodeType != Node.ELEMENT_NODE) continue;
+
+        let style = getComputedStyle(node);
+        if (away(style)) continue;
+        if (node.nodeName == 'BR') { if (left) return false; continue; }
+        if (!/^(inline|contents|inline-block)$/.test(style.display) || style.float != 'none'
+            || [`margin${Side}`, `border${Side}Width`, `padding${Side}`].some(prop => parseFloat(style[prop]))) return false;
+
+        let found = edge(node, side);
+        if (found !== undefined) return found;
+        if (node.getBoundingClientRect().width) return false; // картинка, svg, пустой inline-block
+    }
+}
+
+// В блоке только строки: ни блоков, ни обтекания внутри
+const solid = el => [...el.children].every(child => {
+    let { display: mode, position, float } = getComputedStyle(child);
+    if (mode == 'none' || /^(absolute|fixed)$/.test(position)) return true;
+    return float == 'none' && (flows(mode) ? solid(child) : mode.startsWith('inline'));
+});
+
+// Пустой style="" после снятия сдвига. Атрибут сначала читается: Chrome пишет его лениво, и без чтения
+// он вернулся бы пустым
+const tidy = el => { if (el.getAttribute('style') === '') el.removeAttribute('style'); };
+
+// Сдвиг блока, в em его кегля: x - весь текст, indent - дополнительно первая строка. null - не нужен
+function offset(block, rules_of) {
+    let box = getComputedStyle(block);
+    if (!/^(block|flow-root|list-item)$/.test(box.display) || box.direction == 'rtl'
+        || !box.writingMode.startsWith('horizontal')) return null;
+    if (box.display == 'list-item' && box.listStylePosition == 'inside' && box.listStyleType != 'none') return null;
+
+    if (/center/.test(box.textAlign)) return null;
+    let side = /^(right|end)$/.test(box.textAlign) ? 'right' : 'left';
+
+    let node = edge(block, side);
+    if (!node) return null;
+    let rules = rules_of(node.parentNode);
+    if (!rules.optical && !rules.hanging || !solid(block)) return null;
+
+    let style = getComputedStyle(node.parentNode), size = parseFloat(box.fontSize);
+    let scale = parseFloat(style.fontSize) / size, spacing = (parseFloat(style.letterSpacing) || 0) / size;
+    let line = node.nodeValue.replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '');
+
+    // letter-spacing стоит и после последней буквы: при выравнивании вправо он тоже отодвигает её от края
+    if (side == 'right') {
+        let letter = last(line);
+        return rules.optical && /\S/.test(letter) ? { x: ink(cased(letter, style), style).end * scale + spacing, indent: 0 } : null;
+    }
+
+    // text-indent наследуют inline-block внутри строки: с ними пунктуация остаётся в строке
+    let marks = hanging(line, rules.hanging);
+    if (marks && [...block.querySelectorAll('*')].some(el => !/^(inline|contents|none)$/.test(display(el)))) marks = '';
+
+    let letter = first(line.slice(marks.length));
+    return {
+        x: rules.optical && /\S/.test(letter) ? -ink(cased(letter, style), style).start * scale : 0,
+        indent: marks ? -(ink(marks, style).width * scale + marks.length * spacing) : 0,
+    };
+}
+
 export default class Typograf {
 
     static #CONFIG = ['target', 'root'];
@@ -47,6 +125,7 @@ export default class Typograf {
     #mo = null;
     #width = innerWidth;
     #timer = null;
+    #optical = false;
 
     static find = find;
 
@@ -108,6 +187,8 @@ export default class Typograf {
             this.#mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 
         window.addEventListener('resize', this.#resized, { passive: true });
+        document.fonts?.addEventListener?.('loading', this.#fonts);
+        this.#fonts();
 
         for (let el of elements(this.#params.target)) this.#bind(el);
 
@@ -123,7 +204,7 @@ export default class Typograf {
         return this;
     }
 
-    // перестать обрабатывать и вернуть исходный текст
+    // перестать обрабатывать, вернуть исходный текст и снять сдвиги
     unobserve(target) {
         for (let el of elements(target)) {
             this.#done.add(el);
@@ -173,6 +254,7 @@ export default class Typograf {
         this.#io.disconnect();
         this.#mo.disconnect();
         window.removeEventListener('resize', this.#resized);
+        document.fonts?.removeEventListener?.('loading', this.#fonts);
         clearTimeout(this.#timer);
     }
 
@@ -183,12 +265,26 @@ export default class Typograf {
         clearTimeout(this.#timer);
         this.#timer = setTimeout(() => {
             this.#width = innerWidth;
-            for (let [el, st] of this.#states) {
-                st.dirty = true;
-                if (st.near || !this.#params.lazy) this.#apply(el, true);
-            }
+            this.#recount();
         }, 100);
     };
+
+    // Пока грузится свой шрифт, поля букв измеряются по запасному: догрузился - пересчёт. Ждём сами
+    // шрифты, а не событие loadingdone: WebKit его не шлёт, а грузящийся шрифт показывает со статусом error
+    #fonts = () => {
+        let faces = [...document.fonts ?? []];
+        Promise.allSettled(faces.filter(face => !/^(un)?loaded$/.test(face.status)).map(face => face.loaded)).then(() => {
+            forget();
+            if (this.#optical) this.#recount();
+        });
+    };
+
+    #recount() {
+        for (let [el, st] of this.#states) {
+            st.dirty = true;
+            if (st.near || !this.#params.lazy) this.#apply(el, true);
+        }
+    }
 
     #bind(el) {
         if (this.#states.has(el)) return;
@@ -292,6 +388,7 @@ export default class Typograf {
 
     #mutated(records) {
         let blocks = new Map();
+        let shifted = new Set();
         let live = false;
 
         for (let r of records) {
@@ -322,6 +419,11 @@ export default class Typograf {
             let set = blocks.get(target) ?? new Set();
             for (let part of r.type == 'childList' ? this.#parts_of(r, target) : [this.#block_of(r.target, target)]) set.add(part);
             blocks.set(target, set);
+
+            // состав сдвинутого блока сменился, а обойдутся только вставленные части (SplitText
+            // заменил текст блоками-строками): сдвиг самого блока пересматривается
+            let box = this.#box_of(r.target, target);
+            if (shifts.has(box)) shifted.add(box);
         }
 
         for (let [target, set] of blocks) {
@@ -336,6 +438,9 @@ export default class Typograf {
             if (!changed.length) continue;
             this.#call('on_apply', target, [...new Set(changed.flatMap(block => this.#process(block)))]);
         }
+
+        shifted = [...shifted].filter(box => box.isConnected && shifts.has(box));
+        if (shifted.length) this.#align(shifted);
 
         if (live) this.#scan();
     }
@@ -361,6 +466,8 @@ export default class Typograf {
 
         // правила текста — по элементу, в котором он лежит; memo — каскад overrides на один обход
         let rules = new Map(), memo = new Map();
+        // блоки, чей сдвиг пересмотреть: сдвинутые раньше и те, где правила выравнивания включены
+        let boxes = new Set(shifts.has(block) ? [block] : []);
 
         let walk = (parent, space) => {
             for (let node of parent.childNodes) {
@@ -370,6 +477,7 @@ export default class Typograf {
                     continue;
                 }
                 if (node.nodeType != Node.ELEMENT_NODE) continue;
+                if (shifts.has(node)) boxes.add(node);
 
                 let { display: mode, whiteSpace } = getComputedStyle(node);
                 let skip = skips(node) || preformatted(whiteSpace);
@@ -411,11 +519,90 @@ export default class Typograf {
                 if (node.nodeValue !== out[i]) node.nodeValue = out[i], changed.add(node.parentNode);
             });
         }
+
+        for (let [el, { optical, hanging }] of rules)
+            if (optical || hanging) boxes.add(this.#box_of(el, this.#target_of(el)));
+        if (boxes.size) this.#align(boxes, rules, memo);
+
         return [...changed];
+    }
+
+    // Блок, в строках которого стоит элемент: подъём и через inline-block, не выше цели
+    #box_of(node, target) {
+        let el = node.nodeType == Node.ELEMENT_NODE ? node : node.parentElement;
+        while (el !== target && el.parentElement && /^(inline|contents)/.test(display(el))) el = el.parentElement;
+        return el;
+    }
+
+    // Сдвинуть блоки так, чтобы на границе стоял контур крайней буквы, а не её место. Внешний размер
+    // блока не меняется (одна сторона уменьшается на столько же, на сколько растёт другая): соседи
+    // стоят, строки переносятся там же. Замеры и записи - порознь, чтобы не считать вёрстку на каждый блок
+    #align(boxes, rules = new Map(), memo = new Map()) {
+        this.#optical = true;
+        let rules_of = el => {
+            if (this.#skipped(el)) return OFF;
+            if (!rules.has(el)) rules.set(el, this.#rules_for(el, false, memo));
+            return rules.get(el);
+        };
+
+        // Переход на margin или padding исказил бы замер (значение на полпути) и двигал бы текст на глазах
+        let held = [];
+        for (let box of boxes)
+            if (/[1-9]/.test(getComputedStyle(box).transitionDuration)) {
+                held.push([box, box.style.getPropertyValue('transition'), box.style.getPropertyPriority('transition')]);
+                box.style.setProperty('transition', 'none', 'important');
+            }
+
+        for (let box of boxes) this.#unshift(box);
+
+        let plans = [];
+        for (let box of boxes) {
+            let { x, indent } = offset(box, rules_of) ?? {};
+            if (!x && !indent) continue;
+
+            let style = getComputedStyle(box), size = parseFloat(style.fontSize);
+            let plan = [], move = (prop, em) => {
+                if (Math.abs(em) < 0.001) return;
+                let base = parseFloat(style.getPropertyValue(prop)) || 0;
+                let value = `${em.toFixed(4)}em`;
+                plan.push([prop, base ? `calc(${base}px + ${value})` : value]);
+            };
+
+            // Хватает внутреннего отступа - сдвигается он, и фон с рамкой стоят на месте; иначе margin
+            let inner = parseFloat(style.paddingLeft) + x * size >= 0 && parseFloat(style.paddingRight) - x * size >= 0;
+            let kind = inner ? 'padding' : 'margin';
+            move(`${kind}-left`, x);
+            move(`${kind}-right`, -x);
+            move('text-indent', indent);
+            if (plan.length) plans.push([box, plan]);
+        }
+
+        for (let [box, plan] of plans)
+            shifts.set(box, plan.map(([prop, value]) => {
+                let before = box.style.getPropertyValue(prop);
+                box.style.setProperty(prop, value);
+                return [prop, before, box.style.getPropertyValue(prop)];
+            }));
+
+        for (let [box] of held) getComputedStyle(box).marginLeft; // новые значения приняты без перехода
+        for (let [box, value, priority] of held) {
+            box.style.setProperty('transition', value, priority);
+            tidy(box);
+        }
+    }
+
+    // Снять сдвиг. Свойство, которое с тех пор переписал кто-то другой, остаётся его
+    #unshift(box) {
+        for (let [prop, before, value] of shifts.get(box) ?? [])
+            if (box.style.getPropertyValue(prop) === value) box.style.setProperty(prop, before);
+        if (shifts.delete(box)) tidy(box);
     }
 
     // вернуть исходный текст узлам, которые с тех пор никто не менял
     #restore(el) {
+        if (this.#optical)
+            for (let box of [el, ...el.querySelectorAll('*')]) if (shifts.has(box)) this.#unshift(box);
+
         let walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
         for (let node; (node = walker.nextNode());) {
             if (originals.has(node) && node.nodeValue === written.get(node))
