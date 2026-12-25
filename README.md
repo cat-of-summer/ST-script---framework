@@ -31,6 +31,7 @@ two flavours per module:
 | [`observer`](docs/src/observer/index.js.md) (`Observer`) | `[state]` и `--progress` при прокрутке, stagger | Анимации появления и прогресс прокрутки |
 | [`typograf`](docs/src/typograf/index.js.md) (`Typograf`) | Неразрывные пробелы: предлоги, числа, последнее слово. Оптическое выравнивание по контуру буквы | Тексты из CMS и макета без висячих предлогов |
 | [`shape`](docs/src/shape/index.js.md) (`Shape`) | Фигуры по путям из Figma: углы сохраняют размер, стороны тянутся | Карточки и кнопки нестандартной формы |
+| [`glass`](docs/src/glass/index.js.md) (`Glass`) | Жидкое стекло по форме элемента: `border-radius`, `clip-path`, фигура Shape. Вне экрана выключается | Стеклянные карточки, кнопки, шапка, фон окна |
 | [`cookie`](docs/src/cookie/index.js.md) (`Cookie`) | Чтение и запись cookie, JSON для не-строк | Согласие на cookie, мелкие настройки посетителя |
 | [`merge`](docs/src/core/index.js.md#coredeepmergeconfigs) (`deepMerge`) | `deepMerge(...configs)`: объекты вглубь, массивы целиком, обработчики `on` по очереди, `undefined` не перебивает | Собрать параметры из дефолтов, JSON в разметке и кода - для модулей пакета и сторонних библиотек (Swiper). `import { deepMerge } from '@cat-of-summer/st-script/merge'` |
 | [`core`](docs/src/core/index.js.md) (`Core`) | `deepMerge`, `fetch`, `copy`, `download`, `plural`, `escape`, `uuid` | AJAX и мелкие утилиты; `Core.deepMerge` и `Core.merge` - то же, что модуль `merge` |
@@ -141,7 +142,7 @@ git push origin v1.1.0
 node tests/core.test.mjs      # и остальные tests/*.test.mjs без DOM
 npm run build                 # браузерным тестам и tests/build.test.mjs нужен dist/
 node tests/build.test.mjs     # ESM импортирует соседние модули, IIFE самодостаточна
-node tests/browser.test.mjs   # App, Modal, Uploader, Core, Cookie, Route — нужен Playwright с Chromium
+node tests/browser.test.mjs   # App, Modal, Uploader, Core, Cookie, Route, Glass — нужен Playwright с Chromium
 ```
 
 Браузерные тесты удобно гонять в контейнере с Playwright, не ставя его на машину:

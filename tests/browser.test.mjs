@@ -1,4 +1,4 @@
-// Браузерные автотесты App, Modal, Uploader, Core, Cookie, Route, Shape, Loader, app/datepicker, destroy() и refresh() модулей: node tests/browser.test.mjs
+// Браузерные автотесты App, Modal, Uploader, Core, Cookie, Route, Shape, Glass, Loader, app/datepicker, destroy() и refresh() модулей: node tests/browser.test.mjs
 // Нужен Playwright: стоит не в репозитории — путь к нему в PLAYWRIGHT_FROM (README, раздел Tests).
 // Браузер — BROWSER=chromium (по умолчанию) | firefox | webkit; ONLY=подстрока имени — часть тестов.
 // Модули грузятся из dist/ (IIFE-сборки), поэтому перед прогоном нужен npm run build.
@@ -1834,6 +1834,135 @@ await test('Shape: фигура брейкпоинта и смена атриб�
     });
     eq(result, ['path("M 20 0 L 100 0 L 100 100 L 0 100 L 0 20 Z")', 'path("M 0 0 L 80 0 L 100 20 L 100 100 L 0 100 Z")'],
         'действует shape-md, новый атрибут перечитан');
+    await page.close();
+});
+
+// ---------------------------------------------------------------------------
+// Glass
+// ---------------------------------------------------------------------------
+
+// Где стоит фильтр: на линзе внутри слоя, на самом элементе или нигде. Преломляет только Chromium.
+const GLASS = `<script>window.where = el => {
+    let on = node => (node.style.backdropFilter || node.style.webkitBackdropFilter || '').replace('none', '');
+    return on(el) ? 'self' : on(el.querySelector('.glass-layer').firstElementChild) ? 'lens' : 'off';
+};
+window.bends = /Chrom(e|ium)\\//.test(navigator.userAgent);
+window.frames = async count => { while (count--) await new Promise(r => requestAnimationFrame(r)); };</script>`;
+
+await test('Glass: линза в слое, у обрезанного элемента фильтр на нём самом, destroy возвращает стили', async () => {
+    let page = await open(`${GLASS}<div id="a" glass style="width:200px;height:100px;border-radius:20px"></div>
+        <div id="b" glass style="width:200px;height:100px;clip-path:polygon(50% 0,100% 100%,0 100%);backdrop-filter:blur(3px)"></div>`, ['glass']);
+    let result = await page.evaluate(async () => {
+        let [a, b] = document.querySelectorAll('[glass]'), before = b.getAttribute('style');
+        let glass = new Glass();
+        let state = [a, b].map(el => [where(el), el.hasAttribute('data-glass-ready'), el.firstElementChild.className]);
+        let contour = b.querySelector('path').getAttribute('d');
+        let map = !bends || [a, b].every(el => el.querySelector('feImage').getAttribute('href').startsWith('data:image/png'));
+        let found = Glass.find(a) === glass;
+        glass.destroy();
+        return { state, contour, map, found, after: [a, b].map(el => [el.children.length, el.hasAttribute('data-glass-ready'), Glass.find(el) === undefined]),
+            style: b.style.cssText, before: Object.assign(document.createElement('i'), { style: before }).style.cssText };
+    });
+    eq(result.state, [['lens', true, 'glass-layer'], ['self', true, 'glass-layer']], 'фильтр на линзе и на обрезанном элементе');
+    eq(result.contour, 'M100 0L200 100L0 100Z', 'контур граней — по clip-path');
+    eq([result.map, result.found], [true, true], 'карта построена, экземпляр находится');
+    eq(result.after, [[0, false, true], [0, false, true]], 'destroy: слой, метка и владелец сняты');
+    eq(result.style, result.before, 'destroy: свои стили элемента вернулись');
+    eq(page.errors, [], 'без ошибок');
+    await page.close();
+});
+
+await test('Glass: вне экрана и под обрезкой предка фильтр снят, кадры не идут', async () => {
+    let page = await open(`${GLASS}<div id="a" glass style="width:200px;height:100px"></div><div style="height:4000px"></div>
+        <div id="b" glass style="width:200px;height:100px"></div>
+        <div style="position:fixed;right:0;bottom:0;width:50px;height:50px;overflow:hidden"><div id="c" glass style="position:absolute;left:900px;width:40px;height:40px"></div></div>`, ['glass']);
+    let result = await page.evaluate(async () => {
+        let [a, b, c] = document.querySelectorAll('[glass]'), log = [];
+        new Glass({ on_show: el => log.push('+' + el.id), on_hide: el => log.push('-' + el.id) });
+        await until(() => where(c) == 'off');
+        let top = [a, b, c].map(where), untouched = b.hasAttribute('data-glass-ready');
+        scrollTo(0, document.documentElement.scrollHeight);
+        await until(() => where(b) == 'lens' && where(a) == 'off');
+        let bottom = [a, b, c].map(where);
+        b.style.display = 'none';
+        await until(() => where(b) == 'off');
+        await frames(3);
+        // Ни одно стекло не видно: модуль не просит кадров и не меряет раскладку.
+        let calls = 0, raf = requestAnimationFrame, rect = Element.prototype.getBoundingClientRect;
+        window.requestAnimationFrame = fn => { calls++; return raf(fn); };
+        Element.prototype.getBoundingClientRect = function () { calls++; return rect.call(this); };
+        await new Promise(r => setTimeout(r, 300));
+        window.requestAnimationFrame = raf;
+        Element.prototype.getBoundingClientRect = rect;
+        scrollTo(0, 0);
+        await until(() => where(a) == 'lens');
+        return { top, untouched, bottom, calls, back: where(a), log: log.filter(x => !x.endsWith('c')) };
+    });
+    eq(result.top, ['lens', 'off', 'off'], 'стекло только у видимого');
+    eq(result.untouched, false, 'за экраном ничего не считается');
+    eq(result.bottom, ['off', 'lens', 'off'], 'прокрутка переключает');
+    eq(result.calls, 0, 'не видно ни одного — нет ни кадров, ни замеров');
+    eq(result.back, 'lens', 'вернулось на экран — стекло снова есть');
+    eq([...result.log].sort(), ['+a', '+a', '+b', '-a', '-b'], 'on_show и on_hide');
+    await page.close();
+});
+
+await test('Glass: форма следит за Shape, размером, стилем и атрибутами', async () => {
+    let page = await open(`${GLASS}<div id="c" glass style="width:200px;height:100px" shape="200 100 | M10 0H200V90L190 100H0V10Z"></div>`, ['shape', 'glass']);
+    let result = await page.evaluate(async () => {
+        let el = document.querySelector('#c'), draws = [];
+        let glass = new Glass({ on_draw: (el, d) => draws.push(d) });
+        let plain = where(el);
+        let shape = new Shape({ scale: 0 });
+        await until(() => where(el) == 'self');
+        let clipped = draws.at(-1).replace(/ (?=[A-Z])|(?<=[A-Z]) /g, '');
+        el.style.width = '300px';
+        await until(() => draws.at(-1).includes('300'));
+        let wide = draws.at(-1).includes('300');
+        el.setAttribute('glass-blur', '7');
+        await until(() => el.style.backdropFilter.includes('blur(7px)') || el.style.webkitBackdropFilter?.includes('blur(7px)'));
+        let blur = /blur\(7px\)/.test(el.style.cssText);
+        await frames(3);
+        // Своя запись в style не будит модуль по кругу.
+        let count = draws.length;
+        await frames(10);
+        let calm = draws.length == count;
+        shape.destroy();
+        await until(() => where(el) == 'lens');
+        return { plain, clipped, wide, blur, calm, back: where(el) };
+    });
+    eq([result.plain, result.back], ['lens', 'lens'], 'без Shape — линза в слое');
+    eq(result.clipped, 'M10 0L200 0L200 90L190 100L0 100L0 10Z', 'контур взят из clip-path, который поставил Shape');
+    eq([result.wide, result.blur, result.calm], [true, true, true], 'размер и атрибут перечитаны, лишних перерисовок нет');
+    eq(page.errors, [], 'без ошибок');
+    await page.close();
+});
+
+await test('Glass: свой контур, брейкпоинт, refresh и clone', async () => {
+    let page = await open(`${GLASS}<div id="host"><div class="g" style="width:200px;height:100px" glass-shape="100 100 | M0 0H100V100Z" glass-shape-md="circle(20px at 50% 50%)" glass-refract="false"></div></div>
+        <div id="d" style="width:100px;height:100px"></div>`, ['glass']);
+    let result = await page.evaluate(async () => {
+        let draws = [];
+        let glass = new Glass({ target: '.g', breakpoints: { md: 100000 }, depth: 5, on_draw: (el, d) => draws.push(d) });
+        let stretched = draws.at(-1), el = document.querySelector('.g');
+        let flat = !/url/.test(el.querySelector('.glass-layer > div').style.cssText.replace(/mask[^;]*;/g, ''));
+        let copy = glass.clone({ target: '#d', breakpoints: { lp: 10 } });
+        let params = [copy.params.depth, copy.params.breakpoints];
+        copy.destroy();
+        document.querySelector('#host').innerHTML = '<div class="g" style="width:50px;height:50px" glass-shape-md="circle(20px at 50% 50%)"></div>';
+        glass.refresh();
+        let fresh = document.querySelector('.g');
+        let taken = [glass.elements.length, glass.elements[0] === fresh, Glass.find(el) === undefined];
+        glass.destroy();
+        new Glass({ target: '.g', breakpoints: { md: 1 }, on_draw: (el, d) => draws.push(d) });
+        return { stretched, flat, params, taken, circle: draws.at(-1) };
+    });
+    eq(result.stretched, 'M0 0H200V100Z', 'фигура тянется под размер элемента');
+    eq(result.flat, true, 'glass-refract="false" — без SVG-фильтра');
+    eq(result.params, [5, { lp: 10 }], 'clone: параметры общие, шкала брейкпоинтов заменена');
+    eq(result.taken, [1, true, true], 'refresh отпускает ушедшие и берёт новые');
+    eq(result.circle, 'M5 25A20 20 0 1 1 45 25A20 20 0 1 1 5 25Z', 'glass-shape-<брейкпоинт> и значение clip-path');
+    eq(page.errors, [], 'без ошибок');
     await page.close();
 });
 

@@ -15,3 +15,4 @@ export { default as Typograf } from './typograf/index.js';
 export { default as Uploader } from './uploader/index.js';
 export { default as Validator } from './validator/index.js';
 export { default as Shape } from './shape/index.js';
+export { default as Glass } from './glass/index.js';
