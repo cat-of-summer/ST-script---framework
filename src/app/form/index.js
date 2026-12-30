@@ -65,6 +65,7 @@ export default {
                 if (!field.name) return;
 
                 if (self._validators.has(field)) field.setCustomValidity('');
+                self.clearErrors(field.name);
 
                 self.dispatchEvent('field:input', {
                     field,
@@ -215,7 +216,8 @@ export default {
     },
     reset() {
         this.form.reset();
-        
+        this.clearErrors();
+
         this.dispatchEvent('form:reset');
     },
     fill(data) {
@@ -308,10 +310,98 @@ export default {
         this.form.hidden = state;
         slot.hidden = !state;
     },
+    // Ошибки по полям: { имя: текст | [тексты] }, ключ '' - общая ошибка формы. Текст - в слот
+    // [form-error="имя"], без своего слота - в общий [form-error]; полям - aria-invalid, фокус - первому.
+    // Имя вложенного поля - и "tags.0", и "tags[0]". Возвращает имена, для которых поля в форме нет.
+    showErrors(errors) {
+        const self = this;
+        self.clearErrors();
+
+        const slots = self._errorSlots();
+        const common = [], unknown = [], invalid = [];
+
+        for (const [name, value] of Object.entries(errors ?? {})) {
+            const text = [value].flat(Infinity).filter(v => v != null && v !== '').join('\n');
+            if (!text) continue;
+
+            const fields = name ? self._errorFields(name) : [];
+            const slot = name && slots.find(el => self._errorKey(el.getAttribute('form-error')) === self._errorKey(fields[0]?.name ?? name));
+
+            if (name && !fields.length) unknown.push(name);
+
+            fields.forEach(field => {
+                field.setAttribute('aria-invalid', 'true');
+                if (slot?.id && !field.hasAttribute('aria-describedby')) {
+                    field.setAttribute('aria-describedby', slot.id);
+                    field.__errorDescribed = true;
+                }
+            });
+            invalid.push(...fields);
+
+            if (slot) {
+                slot.textContent = slot.hidden || !slot.textContent ? text : slot.textContent + '\n' + text;
+                slot.hidden = false;
+            } else
+                common.push(text);
+        }
+
+        const slot = slots.find(el => !el.getAttribute('form-error'));
+        if (slot && common.length) {
+            slot.textContent = common.join('\n');
+            slot.hidden = false;
+        }
+
+        const elements = self.fields();
+        invalid.filter(field => field.type !== 'hidden' && !field.disabled)
+            .sort((a, b) => elements.indexOf(a) - elements.indexOf(b))[0]?.focus();
+
+        return unknown;
+    },
+    // Снять ошибки поля и общую ошибку формы; без имени - все.
+    clearErrors(name = null) {
+        const self = this;
+        if (!self.form) return;
+
+        const key = name === null ? null : self._errorKey(name);
+
+        self.fields().forEach(field => {
+            if (!field.hasAttribute('aria-invalid') || key !== null && self._errorKey(field.name) !== key) return;
+            field.removeAttribute('aria-invalid');
+            if (field.__errorDescribed) {
+                field.removeAttribute('aria-describedby');
+                delete field.__errorDescribed;
+            }
+        });
+
+        self._errorSlots().forEach(slot => {
+            const own = slot.getAttribute('form-error');
+            if (key !== null && own && self._errorKey(own) !== key) return;
+            slot.textContent = '';
+            slot.hidden = true;
+        });
+    },
+    _errorSlots() {
+        return Array.from(this.querySelectorAll('[form-error]'));
+    },
+    // tags.0, tags[0] → "tags.0"; tags[] → "tags"
+    _errorKey(name) {
+        return String(name ?? '').replace(/\[\]$/, '').replace(/\[([^\]]*)\]/g, '.$1');
+    },
+    // Поля ошибки: точное имя, затем список целиком (ошибка "tags.0" у полей tags[]).
+    _errorFields(name) {
+        const all = this.fields().filter(field => field.name);
+        for (let key = this._errorKey(name); key; key = key.includes('.') ? key.slice(0, key.lastIndexOf('.')) : '') {
+            const found = all.filter(field => this._errorKey(field.name) === key);
+            if (found.length) return found;
+        }
+        return [];
+    },
     _submit() {
         const self = this;
         const form = self.form;
         const fields = self.fields();
+
+        self.clearErrors();
 
         fields.forEach(field => {
             if (self._validators.has(field)) field.setCustomValidity('');
@@ -333,7 +423,8 @@ export default {
 
         if (Object.keys(errors).length) {
             const ev = self.dispatchEvent('form:invalid', { errors }, { bubbles: true });
-            if (ev) form.reportValidity();
+            // Свои слоты [form-error] есть - ошибки в них, иначе - подсказка браузера.
+            if (ev) self._errorSlots().length ? self.showErrors(errors) : form.reportValidity();
             return;
         }
 
@@ -370,9 +461,17 @@ export default {
             })
             .onFailed(payload => {
                 self.dispatchEvent('form:failed', payload, { bubbles: true });
+
+                const { errors, message } = payload.response ?? {};
+                const fields = errors && typeof errors === 'object' && !Array.isArray(errors) ? errors : null;
+                if (!fields || !Object.keys(fields).length) return;
+
+                const detail = { errors: { ...fields }, message: message ?? '', status: payload.status, request: payload.request };
+                if (self.dispatchEvent('form:errors', detail, { bubbles: true })) self.showErrors(detail.errors);
             })
             .onComplete(({ data, request }) => {
                 if (!redirected) self.dispatchEvent('form:complete', { data, request }, { bubbles: true });
-            });
+            })
+            .catch(() => {});          // отказ уже разобран в onFailed
     }
 };

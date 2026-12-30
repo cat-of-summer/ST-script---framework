@@ -3096,6 +3096,83 @@ await test('App.ready() и App.extend: обработчики events с одни
     await page.close();
 });
 
+// ---------------------------------------------------------------------------
+// app/form: ошибки сервера по полям
+// ---------------------------------------------------------------------------
+
+const FORM_ERRORS = `<st-app app="form"><form action="/submit" method="post" novalidate>
+    <input name="name" id="name"><p form-error="name" id="name-error" hidden></p>
+    <input name="tags[]"><p form-error="tags[]" hidden></p>
+    <input name="note">
+    <p form-error hidden></p>
+</form></st-app><script>App.create(Form)</script>`;
+
+// Отвечает на отправку формы ответами по очереди, последний повторяется.
+const answers = (...list) => page => page.route('**/submit', route => {
+    let [status, body] = list.length > 1 ? list.shift() : list[0];
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+});
+
+const formState = page => page.evaluate(() => {
+    let slots = [...document.querySelectorAll('[form-error]')].map(el => el.hidden ? null : el.textContent);
+    let invalid = [...document.querySelectorAll('[aria-invalid]')].map(el => el.name);
+    return { slots, invalid, focus: document.activeElement?.name ?? null };
+});
+
+const submit = page => page.evaluate(() => new Promise(r => {
+    let el = document.querySelector('st-app');
+    el.addEventListener('form:complete', () => setTimeout(r, 0), { once: true });
+    el.form.requestSubmit();
+}));
+
+await test('form: 422 раскладывает ошибки по полям', async () => {
+    let page = await open(FORM_ERRORS, ['app', 'app/form'], '/', answers([422, { message: 'Проверьте', errors: { note: 'Длинно', 'tags.0': ['Пусто', 'Мало'], name: 'Заполните', lost: 'Нет поля' } }]));
+    await page.evaluate(() => App.ready('st-app'));
+    await submit(page);
+    eq(await formState(page), { slots: ['Заполните', 'Пусто\nМало', 'Длинно\nНет поля'], invalid: ['name', 'tags[]', 'note'], focus: 'name' }, 'form: слоты, aria-invalid, фокус');
+    eq(await page.evaluate(() => document.querySelector('#name').getAttribute('aria-describedby')), 'name-error', 'form: aria-describedby');
+
+    await page.fill('#name', 'Ján');
+    eq(await formState(page), { slots: [null, 'Пусто\nМало', null], invalid: ['tags[]', 'note'], focus: 'name' }, 'form: ввод снимает ошибку поля и общую');
+    await page.evaluate(() => document.querySelector('st-app').reset());
+    eq((await formState(page)).invalid, [], 'form: reset() снимает ошибки');
+    await page.close();
+});
+
+await test('form: form:errors - правка, отмена; без errors всё как раньше', async () => {
+    let page = await open(FORM_ERRORS, ['app', 'app/form'], '/', answers(
+        [422, { errors: { name: 'А' } }], [422, { errors: { name: 'А' } }], [500, { message: 'Сбой' }], [422, { errors: ['список'] }]));
+    await page.evaluate(async () => {
+        let el = await App.ready('st-app');
+        window.seen = [];
+        el.addEventListener('form:failed', () => seen.push('failed'));
+        el.addEventListener('form:errors', e => {
+            seen.push('errors');
+            if (seen.length === 2) e.detail.errors.name = 'Б'; else e.preventDefault();
+        });
+    });
+    await submit(page);
+    eq((await formState(page)).slots, ['Б', null, null], 'form:errors меняет тексты');
+    await submit(page);
+    eq((await formState(page)).slots, [null, null, null], 'form:errors отменён - своё отображение');
+    await submit(page);
+    await submit(page);
+    eq(await page.evaluate(() => seen), ['failed', 'errors', 'failed', 'errors', 'failed', 'failed'], 'form: ответ без ошибок по полям - только form:failed');
+    await page.close();
+});
+
+await test('form: проверка до отправки пишет в те же слоты', async () => {
+    let page = await open(FORM_ERRORS, ['app', 'app/form']);
+    await page.evaluate(async () => {
+        let el = await App.ready('st-app');
+        el.validate({ name: field => field.value ? '' : 'Заполните' });
+        await new Promise(r => setTimeout(r, 0));   // validators применяет watch()
+        el.form.requestSubmit();
+    });
+    eq(await formState(page), { slots: ['Заполните', null, null], invalid: ['name'], focus: 'name' }, 'form: валидатор и слот');
+    await page.close();
+});
+
 await browser.close();
 
 console.log(`${passed} passed, ${failed} failed`);

@@ -106,7 +106,7 @@ submit
  └─ ошибок нет → form:before_send → запрос → form:send
                   ├─ 2xx, в ответе { redirect } → form:redirect → form:complete → переход (если redirect не отменён)
                   ├─ 2xx                          → form:success → done() (если не отменено) → form:complete
-                  └─ не 2xx / сеть                → form:failed → form:complete
+                  └─ не 2xx / сеть                → form:failed → form:errors, если в ответе есть errors → form:complete
 ```
 
 > [!note] Без `novalidate` нативные ограничения проверяет браузер — до `submit`
@@ -124,6 +124,7 @@ submit
 | `field:invalid` | всплывающее сообщение браузера у поля |
 | `form:redirect` | переход по `redirect` |
 | `form:success` | показ слота `[form-done]` |
+| `form:errors` | вывод ошибок по полям |
 
 У остальных событий `preventDefault()` ни на что не влияет.
 
@@ -139,6 +140,7 @@ submit
 | `send` | `{ detail }` | Запрос отправлен |
 | `success` | `{ data, request }` | Сервер вернул успешный ответ. Если обработчик не вызвал `e.preventDefault()` и в `<st-app>` есть слот `[form-done]` — форма скрывается, слот показывается (см. «Экран после отправки») |
 | `failed` | payload | Запрос завершился ошибкой |
+| `errors` | `{ errors, message, status, request }` | В ответе с ошибкой есть объект `errors`. Приходит после `failed`, `errors` можно менять; `e.preventDefault()` отменяет вывод (см. «Ошибки сервера») |
 | `complete` | `{ data, request }` | Вызывается всегда после завершения (кроме случая редиректа) |
 | `redirect` | `{ url, data, request }` | Ответ сервера содержит `{ redirect: '...' }`. Если обработчик не отменяет событие — браузер выполняет редирект |
 | `invalid` | `{ errors }` | Форма не прошла валидацию. `errors` — объект `{ fieldName: validationMessage }`. Если обработчик вызывает `e.preventDefault()` — браузерный `reportValidity()` не вызывается |
@@ -296,6 +298,37 @@ form.show();
 ```js
 form.done(false); // снова показать форму
 ```
+
+---
+
+## Ошибки сервера
+
+Ответ не 2xx с объектом `errors` раскладывается по полям сам:
+
+```json
+{ "message": "Проверьте поля", "errors": { "phone": "Неверный номер", "tags.0": ["Пусто"] } }
+```
+
+```html
+<form action="/submit" method="post" novalidate>
+    <input name="phone">
+    <p form-error="phone" id="phone-error" hidden></p>
+
+    <p form-error role="alert" hidden></p>
+</form>
+```
+
+- Текст идёт в слот `[form-error="имя"]`, а если его нет - в общий `[form-error]`. Туда же попадают
+  ошибки полей, которых нет в форме. Поле получает `aria-invalid` и `aria-describedby` (если у слота есть `id`),
+  первое поле с ошибкой - фокус. Оформление - по `[aria-invalid]` и `[form-error]`.
+- Имена вложенных полей - `tags.0` или `tags[0]`; ошибка элемента списка подходит полям `tags[]`.
+- Ввод снимает ошибку этого поля и общую, новая отправка и `reset()` - все.
+- Если в форме есть хотя бы один слот `[form-error]`, проверка до отправки пишет туда же вместо подсказки
+  браузера, и `field:invalid` не приходит. Форме нужен `novalidate`.
+- `errors` списком или его отсутствие - только `form:failed`.
+
+Вручную: `form.showErrors({ phone: 'Неверный номер', '': 'Общая ошибка' })` возвращает имена, для
+которых поля в форме нет; `form.clearErrors('phone')` снимает ошибку поля, `form.clearErrors()` - все.
 
 ---
 
